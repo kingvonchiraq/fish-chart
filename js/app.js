@@ -16,6 +16,7 @@ const save = () => { clearTimeout(save.t); save.t = setTimeout(() => store.set('
 const saveD = k => store.set(k, { marks, routes, trails }[k]).catch(() => toast('Could not save. Device storage may be full.'));
 let fix = null, follow = false, nav = null, cur = null, rec = null, sim = null, watch = null, anchor = null, mode = null, tides, stn, datum;
 let fads, reefs;
+async function getJ(u) { for (let n = 0; ; n++) try { const r = await fetch(u); if (!r.ok) throw Error(u + ' ' + r.status); return await r.json(); } catch (e) { if (n === 4) throw e; await new Promise(k => setTimeout(k, 300 * 2 ** n)); } }
 /* DPIRD's public FAD layer: refreshed when online, last copy kept for offshore */
 const FADS = 'https://services.arcgis.com/NxaIos6bsLPQJAmb/arcgis/rest/services/Fish_Aggregation_Devices__(FADs)_Public_view_layer/FeatureServer/0/query?where=1%3D1&outFields=*&returnGeometry=false&f=json';
 const REEFS = 'https://services.arcgis.com/NxaIos6bsLPQJAmb/arcgis/rest/services/Artificial_Reefs/FeatureServer/0/query?where=1%3D1&outFields=Name,Depth,ModuleType&outSR=4326&f=geojson';
@@ -38,7 +39,7 @@ let page = '', panelStack = [];
 
 /* ---------- depth engine ---------- */
 const NW = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
-const pool = [...Array(NW)].map(() => { const w = new Worker('js/depth-worker.js'); w.cb = new Map(); w.onmessage = ({ data: d }) => { const c = w.cb.get(d.id); w.cb.delete(d.id); c && (d.err ? c[1](Error(d.err)) : c[0](d.r)); }; w.onerror = e => console.error('depth worker', e.message); return w; });
+const pool = [...Array(NW)].map(() => { const w = new Worker('js/depth-worker.js'); w.cb = new Map(); w.onmessage = ({ data: d }) => { const c = w.cb.get(d.id); w.cb.delete(d.id); c && (d.err ? c[1](Error(d.err)) : c[0](d.r)); }; w.onerror = e => { console.error('depth worker', e.message); window.again?.(); }; return w; });
 let jid = 0;
 function ask(job, a, k = 0, signal) {
   const w = pool[k % NW], n = ++jid;
@@ -67,7 +68,7 @@ async function local(k) { try { const d = await navigator.storage.getDirectory()
 let parts;
 const mapUrl = k => new URL('map/' + (parts[k]?.piece ? k : FILES[k]), document.baseURI).href;
 async function openMaps() {
-  parts ||= await fetch('map/parts.json').then(r => r.ok ? r.json() : {}).catch(() => ({}));
+  parts ||= await getJ('map/parts.json').catch(() => ({}));
   const d = await local('depth'), l = await local('land');
   land = new PMTiles(l ? new FileSource(l) : parts.land?.piece ? new PartSource(mapUrl('land'), parts.land) : mapUrl('land'));
   const h = await Promise.all(pool.map((_, i) => ask('open', d ? { file: d } : { url: mapUrl('depth'), meta: parts.depth?.piece ? parts.depth : null }, i)));
@@ -508,11 +509,17 @@ function tidePage() {
   <div class="bar"><select id="tst" aria-label="Tide station"><option value="">Nearest station</option>${tides.j.stations.map(q => q.n).sort().map(q => `<option ${q === S.station ? 'selected' : ''}>${esc(q)}</option>`).join('')}</select><button class="pri" data-pg="chart">Back to chart</button></div>
   <p class="note">Mint bars are the solunar bite times: moon overhead, underfoot, rising and setting.</p><p class="note">${s.src === 'gauge' ? 'Predicted from WA Transport gauge records.' : 'Estimated from a global tide model, not a local gauge. It can be well out in gulfs and estuaries.'} Metres above lowest tide. Weather can shift the real level by 0.1 to 0.3 m. Not for navigation.</p></div>`;
 }
-let dl = null;
+let dl = null, shell = '';
+/* saves the app itself for use with no signal, and says so on the Offline maps page */
+async function offline(n = 0) {
+  const say = t => { shell = t; document.documentElement.dataset.offline = t; if (page === 'files' && !dl) filesPage(); };
+  try { await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; say('Saved'); }
+  catch (e) { console.warn('offline cache', e.message); if (n < 4) setTimeout(offline, 3000 * 2 ** n, n + 1); else say('Not saved'); }
+}
 async function filesPage() {
   const l = { depth: await local('depth'), land: await local('land') }, est = await navigator.storage?.estimate?.() || {}, mb = b => b > 1e9 ? (b / 1e9).toFixed(2) + ' GB' : Math.round(b / 1e6) + ' MB'; if (page !== 'files') return;
   $('#page').innerHTML = `<div class="wrap files"><div class="place">Offline maps</div><p class="note">Save the maps on this device and the chart works with no signal. Do this on Wi-Fi before you leave.</p>
-  <div class="cols">${[['depth', 'Depth map'], ['land', 'Land map']].map(([k, n]) => `<div><span>${n}</span><b>${l[k] ? mb(l[k].size) : 'Not saved'}</b><i>${l[k] ? 'Saved' : ''}</i></div>`).join('')}</div>
+  <div class="cols">${[['depth', 'Depth map'], ['land', 'Land map']].map(([k, n]) => `<div><span>${n}</span><b>${l[k] ? mb(l[k].size) : 'Not saved'}</b><i>${l[k] ? 'Saved' : ''}</i></div>`).join('')}<div><span>App</span><b>${shell || 'Saving'}</b><i></i></div></div>
   <div id="dl">${dl ? '' : `<div class="bar"><button class="pri" data-f="${l.depth && l.land ? 'new' : 'get'}">${l.depth && l.land ? 'Download again' : 'Save maps to this device'}</button><button data-f="file">Load a map file</button>${l.depth || l.land ? '<button class="del" data-f="rm">Remove saved maps</button>' : ''}</div>`}</div>
   <p class="note">${est.quota ? `Space available to the app: about ${mb(est.quota - est.usage)}. ` : ''}Load a map file takes a .pmtiles file you have copied to this device, for example from Google Drive.</p>${back}</div>`;
 }
@@ -548,8 +555,8 @@ async function fileAct(a) {
     const [s, m, r, t, rc, nv] = await Promise.all(['set', 'marks', 'routes', 'trails', 'rec', 'nav'].map(k => store.get(k)));
     if (s) S = { ...DEF, ...s, lyr: { ...DEF.lyr, ...s.lyr } }; marks = m || []; routes = r || []; trails = t || []; rec = rc || null; nav = nv || null;
   } catch { toast('Saved marks could not be opened in this browser mode.'); }
-  [tides, datum] = await Promise.all([fetch('data/tides.json').then(r => r.json()).then(j => new Tides(j)), fetch('data/datum.json').then(r => r.json())]);
-  { const a = await fetch('data/fads.geojson').then(r => r.json()), b = await store.get('fads').catch(() => null); fads = b?.t > a.t ? b : a; reefs = await store.get('reefs').catch(() => null); }
+  [tides, datum] = await Promise.all([getJ('data/tides.json').then(j => new Tides(j)), getJ('data/datum.json')]);
+  { const a = await getJ('data/fads.geojson'), b = await store.get('fads').catch(() => null); fads = b?.t > a.t ? b : a; reefs = await store.get('reefs').catch(() => null); }
   stn = tides.nearest(S.view)[0].s;
   let ok = true; try { await openMaps(); } catch (e) { ok = false; console.error(e); }
   map = new ml.Map({ container: 'map', style: style(), center: S.view.slice(0, 2), zoom: S.view[2], bearing: S.orient === 'n' ? 0 : S.view[3] || 0, minZoom: 4.5, maxZoom: 18.5, maxPitch: 0, pitchWithRotate: false, attributionControl: { compact: true }, maxBounds: [[104, -40], [134, -8]], fadeDuration: 120 });
@@ -577,6 +584,7 @@ async function fileAct(a) {
   if (rec) gpsOn();
   if (!ok) toast('The depth map could not be opened. See Menu, Settings, Offline maps.');
   setInterval(() => { if (S.tideOn && Math.abs((optsAt.get(ver)?.tide || 0) - tideNow()) > .15) redraw(1); }, 60000);
-  if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(e => console.warn('offline cache', e.message));
+  if ('serviceWorker' in navigator && isSecureContext) offline();
+  delete sessionStorage.again;
   window.app = { map, ask, get S() { return S; }, get marks() { return marks; } };
 })();

@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#06141c">
 <title>WA Fish Chart</title>
+<script>
+/* if part of the app fails to download, load it again (three tries) */
+window.again = () => { const n = +(sessionStorage.again || 0); if (n < 3 && !window.app && navigator.onLine) { sessionStorage.again = n + 1; setTimeout(() => location.reload(), 1500 * (n + 1)); } };
+addEventListener('error', e => { if (e.target.src || e.target.rel === 'stylesheet') again(); }, true);
+if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.register('sw.js').catch(() => { });
+</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-192.png">
