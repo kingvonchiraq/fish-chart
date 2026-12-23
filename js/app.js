@@ -474,7 +474,7 @@ $('#zin').onclick = () => map.zoomIn(); $('#zout').onclick = () => map.zoomOut()
 /* colour scale: automatic for the depths on screen, or fixed by the buttons */
 const STEPS = [10, 20, 40, 60, 120, 200, 1000];
 async function fitColours(auto) {
-  if (S.base !== 'depth') return; const b = map.getBounds(), r = await ask('range', { w: b.getWest(), e: b.getEast(), s: b.getSouth(), n: b.getNorth() }); if (auto && !S.auto) return;
+  if (S.base !== 'depth') return; const b = map.getBounds(), r = await ask('range', { w: b.getWest(), e: b.getEast(), s: b.getSouth(), n: b.getNorth(), z: map.getZoom() }); if (auto && !S.auto) return;
   if (!r) return auto ? 0 : toast('No depth data on screen.');
   let [lo, hi] = r; if (auto && lo < 100) hi = Math.min(hi, 250); /* a wide view keeps the coast readable */
   const sp = hi - lo, k = !auto || sp < 10 ? 1 : sp < 40 ? 2 : sp < 150 ? 10 : 50, a = Math.max(0, Math.floor(lo / k) * k), z = Math.max(a + 4, Math.ceil(hi / k) * k);

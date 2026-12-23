@@ -277,18 +277,19 @@ function mvt(feats, sc, pad) {
 }
 
 /* ---------- spot depth, profile ---------- */
-async function spot(lon, lat) {
-  const n = 2 ** MAXZ, X = (lon + 180) / 360 * n, r = lat * Math.PI / 180, Y = (1 - Math.asinh(Math.tan(r)) / Math.PI) / 2 * n;
-  const x = Math.floor(X), y = Math.floor(Y), l = await level(MAXZ, x, y);
+async function spot(lon, lat, top = MAXZ) {
+  const n = 2 ** top, X = (lon + 180) / 360 * n, r = lat * Math.PI / 180, Y = (1 - Math.asinh(Math.tan(r)) / Math.PI) / 2 * n;
+  const x = Math.floor(X), y = Math.floor(Y), l = await level(top, x, y);
   if (l < 0) return null;
-  const s = 2 ** (MAXZ - l), u = X / s, v = Y / s, t = await real(l, Math.floor(u), Math.floor(v));
+  const s = 2 ** (top - l), u = X / s, v = Y / s, t = await real(l, Math.floor(u), Math.floor(v));
   const px = (u - Math.floor(u)) * N - .5, py = (v - Math.floor(v)) * N - .5, e = bil(t.d, px, py);
   if (e !== e) return null;
   return { e, src: t.s[Math.min(N - 1, Math.max(0, Math.round(py))) * N + Math.min(N - 1, Math.max(0, Math.round(px)))] };
 }
-async function range({ w, s, e, n }) {
-  const v = [];
-  for (let j = 0; j < 14; j++) { const r = await Promise.all([...Array(14).keys()].map(i => spot(w + (e - w) * (i + .5) / 14, s + (n - s) * (j + .5) / 14))); r.forEach(q => q && q.e < 0 && v.push(-q.e)); }
+/* reads the tiles already on screen, so it needs almost no extra download */
+async function range({ w, s, e, n, z }) {
+  const v = [], top = Math.max(0, Math.min(MAXZ, Math.floor(z)));
+  for (let j = 0; j < 14; j++) { const r = await Promise.all([...Array(14).keys()].map(i => spot(w + (e - w) * (i + .5) / 14, s + (n - s) * (j + .5) / 14, top))); r.forEach(q => q && q.e < 0 && v.push(-q.e)); }
   v.sort((a, b) => a - b);
   return v.length < 8 ? null : [v[Math.floor(v.length * .02)], v[Math.floor(v.length * .97)]];
 }
