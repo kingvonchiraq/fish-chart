@@ -9,7 +9,7 @@ const FC = f => ({ type: 'FeatureCollection', features: f }), PT = (c, p = {}) =
 const DEF = {
   base: 'depth', clean: true, pal: 'relief', shade: 1, min: 0, max: 60, log: true, tideOn: false, safety: 0, hlOn: false, hl0: 15, hl1: 25, contours: true, dens: 0,
   lyr: { sanctuary: true, restricted: true, habitat: true, park: true, commonwealth: true, demersal: false, navaids: true, ramps: true, moorings: true, fads: true, reefsA: true, marks: true, trails: true, places: true, rings: false },
-  du: 'nm', su: 'kn', orient: 'n', night: false, wake: true, draft: 0, arr: 50, arrOn: true, shOn: false, shD: 3, xteOn: false, xteD: 100, station: '', ringD: 926, view: [115.62, -31.99, 11.3, 0]
+  du: 'nm', su: 'kn', orient: 'n', auto: true, gpsAuto: false, back: true, nightMode: 'auto', night: false, wake: true, draft: 0, arr: 50, arrOn: true, shOn: false, shD: 3, xteOn: false, xteD: 100, station: '', ringD: 926, view: [115.62, -31.99, 11.3, 0]
 };
 let S = structuredClone(DEF), marks = [], routes = [], trails = [];
 const save = () => { clearTimeout(save.t); save.t = setTimeout(() => store.set('set', S), 300); };
@@ -181,7 +181,10 @@ const markImg = m => `m-${m.i || 'depth'}-${(m.c || '#9ee7e0').slice(1)}`;
 
 function redraw(now) { clearTimeout(redraw.t); redraw.t = setTimeout(() => { const v = depthOpts(); map.getSource('depth')?.setTiles([`depth://{z}/{x}/{y}?v=${v}`]); map.getSource('cont')?.setTiles([`cont://{z}/{x}/{y}?v=${v}`]); legend(); }, now ? 0 : 180); save(); }
 /* coloured depths, or plain lines */
-function setBase(b) { S.base = b; if (b === 'plain') S.contours = true; restyle(); }
+function setBase(b) { S.base = b; if (b === 'plain') S.contours = true; restyle(); sideState(); autoFit(); }
+/* night colours: automatic is sunset to sunrise while GPS is on */
+function dark(q) { const p = fix?.p || q || map.getCenter().toArray(), t = Date.now(), d0 = Math.floor((t + 288e5) / 864e5) * 864e5 - 288e5, k = sky(p, d0).sun; return k.rise && k.set ? t < k.rise || t > k.set : false; }
+function nightCheck() { const n = S.nightMode === 'on' || S.nightMode === 'auto' && !sim && watch != null && dark(); if (n !== S.night) { S.night = n; restyle(); } }
 function restyle() { map.setStyle(style(), { diff: false }); map.once('style.load', drawAll); legend(); save(); $('#map').classList.toggle('night', S.night); }
 const allIcons = () => [...ICONS.flatMap(i => COLS.map(c => `m-${i}-${c.slice(1)}`)), ...['ramp', 'mooring', 'pin', 'reef', 'fad', 'fad-out', 'cur', 'boat', 'boat-old'].map(k => 'k-' + k)].forEach(addIcon);
 function drawAll() { allIcons(); drawMarks(); drawTrails(); drawBoat(); drawNav(); drawWork(); drawCur(); }
@@ -226,13 +229,20 @@ function pill(id, cls, t) { const e = $(id); e.className = 'pill ' + cls; e.text
 
 /* ---------- GPS ---------- */
 let busy = false;
+let goBoat = false, lastTouch = 0;
+const inWA = p => p[0] > 105 && p[0] < 133 && p[1] > -39 && p[1] < -9;
 async function onFix(p) {
   const last = fix; fix = p;
+  if (!p.sim && !S.gpsAuto) { S.gpsAuto = true; save(); }
+  if (!last) nightCheck();
   if (p.cog == null && last) p.cog = dist(last.p, p.p) > 4 ? bearing(last.p, p.p) : last.cog;
   if (p.sog == null) p.sog = last && p.t > last.t ? dist(last.p, p.p) / ((p.t - last.t) / 1000) : 0;
   pill('#gps', p.sim ? 'wait' : p.acc > 30 ? 'wait' : 'on', p.sim ? 'Simulator' : `GPS ±${Math.round(p.acc)} m`);
   if (rec) { const s = rec.s[rec.s.length - 1], q = s[s.length - 1]; if (!q || dist(q, p.p) > 8 || p.t - q[2] > 60000) { if (p.acc < 60) { if (q && p.t - q[2] > 300000) rec.s.push([[...p.p, p.t]]); else s.push([...p.p, p.t]); drawTrails(); if (p.t - (rec.sv || 0) > 15000) { rec.sv = p.t; store.set('rec', rec); } } } }
   if (nav) { if (!nav.from) { nav.from = p.p; drawNav(); store.set('nav', nav); } step(); checkLeg(); }
+  const free = !cur && !mode && !page && !$('#sbar') && $('#panel').hidden;
+  if (goBoat && !follow && inWA(p.p)) { goBoat = false; if (free) { follow = true; if (map.getZoom() < 11) map.jumpTo({ center: p.p, zoom: 13 }); sideState(); } }
+  if (S.back && !follow && free && p.sog > 1.5 && inWA(p.p) && Date.now() - lastTouch > 30000) { follow = true; sideState(); }
   if (follow) track();
   drawBoat(); if (S.lyr.rings || anchor) drawWork();
   if (!busy) { busy = true; try { under = await spot(p.p); } catch { under = null; } busy = false; }
@@ -242,14 +252,15 @@ function track() {
   const up = S.orient === 'c' && fix.cog != null && fix.sog > .5;
   map.easeTo({ center: fix.p, bearing: S.orient === 'n' ? 0 : up ? fix.cog : map.getBearing(), offset: S.orient === 'c' ? [0, map.getContainer().clientHeight * .22] : [0, 0], duration: 700, easing: t => t }, { auto: 1 });
 }
-function gpsOn() {
+function gpsOn(go) {
+  if (go && !sim) goBoat = true;
   if (sim) simOff();
   if (!navigator.geolocation) return toast('This device has no GPS available to the browser.');
   if (watch != null) return;
   pill('#gps', 'wait', 'GPS searching');
   watch = navigator.geolocation.watchPosition(g => { const c = g.coords; onFix({ p: [c.longitude, c.latitude], sog: c.speed, cog: c.heading == null || isNaN(c.heading) ? null : c.heading, acc: c.accuracy, t: Date.now() }); },
-    e => { if (e.code === 1) { gpsOff(); pill('#gps', 'bad', 'GPS blocked'); toast('Location is blocked. Allow it for this app in the browser settings.'); } else pill('#gps', 'bad', 'No GPS fix'); }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
-  wake();
+    e => { if (e.code === 1) { S.gpsAuto = false; save(); gpsOff(); pill('#gps', 'bad', 'GPS blocked'); toast('Location is blocked. Allow it for this app in the browser settings.'); } else pill('#gps', 'bad', 'No GPS fix'); }, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+  wake(); nightCheck();
 }
 function gpsOff() { if (watch != null) navigator.geolocation.clearWatch(watch); watch = null; pill('#gps', 'off', 'GPS off'); }
 function simOn() {
@@ -314,7 +325,7 @@ const top = z.find(q => q.c === 'sanctuary') || z.find(q => q.c === 'restricted'
   <div class="acts"><button class="pri" data-c="go">Go to</button><button class="pri" data-c="mark">Save</button><button data-c="more">${z.length - !!top > 0 ? `More, ${z.length - !!top} rule${z.length - !!top > 1 ? 's' : ''}` : 'More'}</button><button data-c="shut">Close</button></div></div>`;
   const y = map.project(p).y, lim = innerHeight - e.firstElementChild.offsetHeight - 40; if (y > lim && innerHeight > 520) map.panBy([0, y - lim + 20], { duration: 250 });
 }
-function closeCur() { seq++; cur = null; drawCur(); $('#cursor').hidden = true; $('#stage').classList.remove('shift'); }
+function closeCur() { seq++; cur = null; drawCur(); $('#cursor').hidden = true; $('#cursor').innerHTML = ''; $('#stage').classList.remove('shift'); }
 $('#cursor').onclick = e => { const a = e.target.dataset.c, p = cur?.p; if (e.target.className === 'x') return mode ? endMode() : closeCur(); if (!a) return;
   if (a === 'more') { const m = $('#cursor .more'); m.hidden = !m.hidden; e.target.hidden = true; return; }
   if (a === 'shut') closeCur(); if (a === 'mark') { const n = cur.n; closeCur(); newMark(p, true, n); } if (a === 'go') goTo([p], cur.n || 'chosen spot'); if (a === 'ruler' || a === 'route') { startMode(a, p); }
@@ -357,16 +368,17 @@ const from = p => fix ? `${fmt.dist(dist(fix.p, p), S.du)} ${fmt.deg(bearing(fix
 const len = s => { let t = 0; for (let i = 1; i < s.length; i++) t += dist(s[i - 1], s[i]); return t; };
 let find = '';
 const PAN = {
-  menu: ['Menu', () => go(ic('tide') + 'Tides and moon', '!tide') + go(ic('steer') + 'Course', '!steer') + go(ic('layers') + 'Map view', 'view') + go(ic('depth') + 'Depth colours and relief', 'depth') + go(ic('cont') + 'Contours', 'cont') + go(ic('pos') + 'Map layers', 'layers') + go(ic('marks') + 'Marks', 'marks', marks.length) + go(ic('routes') + 'Routes', 'routes', routes.length) + go(ic('trails') + 'Trails', 'trails', trails.length) + go(ic('pos') + 'Go to a position', 'pos') + go(ic('ruler') + 'Measure distance and seabed', '!ruler') + go(ic('draw') + 'Draw a route', '!route') + go(ic('anchor') + 'Anchor watch', 'anchor', anchor ? 'On' : '') + go(ic('alarm') + 'Alarms', 'alarms') + go(ic('set') + 'Settings', 'settings')],
+  menu: ['Menu', () => go(ic('steer') + 'Course', '!steer') + go(ic('marks') + 'Marks', 'marks', marks.length) + go(ic('tide') + 'Tides and moon', '!tide') + go(ic('routes') + 'Routes', 'routes', routes.length) + go(ic('trails') + 'Trails', 'trails', trails.length) + go(ic('layers') + 'Map view', 'view') + go(ic('ruler') + 'Tools and alarms', 'tools', anchor ? 'Anchor on' : '') + go(ic('set') + 'Settings', 'settings')],
+  tools: ['Tools and alarms', () => go(ic('anchor') + 'Anchor watch', 'anchor', anchor ? 'On' : '') + go(ic('alarm') + 'Alarms', 'alarms') + go(ic('ruler') + 'Measure distance and seabed', '!ruler') + go(ic('draw') + 'Draw a route', '!route') + go(ic('pos') + 'Go to a position', 'pos')],
   depth: ['Depth colours and relief', () => sel('Colours', 'pal', S.pal, [['relief', 'Relief (best for structure)'], ['chart', 'Classic chart'], ['ocean', 'Ocean blues'], ['grey', 'Grey']]) +
     `<div class="f"><label>Shadow strength</label><input type="range" min="0" max="3" step=".1" data-k="shade" value="${S.shade}" aria-label="Shadow strength"></div><div class="sec">Colour range</div><p class="note">Squeeze the range around the depth you fish to make small lumps stand out.</p>` + num('Shallowest', 'min', S.min, 'metres') + num('Deepest', 'max', S.max, 'metres') +
-    `<div class="pad">${[20, 40, 60, 120, 200, 1000].map(v => `<button data-max="${v}" >${v} m</button>`).join('')}<button data-go="!fit">Match what is on screen</button></div>` + tg('More colour in the shallows', 'log', S.log) +
+scaleBtns() + tg('More colour in the shallows', 'log', S.log) +
     '<div class="sec">Highlight</div>' + tg('Highlight a depth band', 'hlOn', S.hlOn, 'Paints one band pink') + num('From', 'hl0', S.hl0, 'metres') + num('To', 'hl1', S.hl1, 'metres') + num('Shallow water warning', 'safety', S.safety, 'metres, red stripes, 0 is off', .5) +
     '<div class="sec">Tide</div>' + tg('Add the tide to depths', 'tideOn', S.tideOn, 'Off shows depth at lowest tide, like a paper chart')],
   cont: ['Contours', () => tg('Show contours', 'contours', S.contours) + sel('Spacing', 'dens', S.dens, [[-1, 'Fewer'], [0, 'Normal'], [1, 'More'], [2, 'Most']]) + '<p class="note">Lines get closer as you zoom in, down to 0.5 m.</p>'],
   view: ['Map view', () => `<div class="views">${[['depth', 'Coloured depth', GR[S.pal]], ['plain', 'Plain lines', '']].map(([k, l, g]) => `<button data-base="${k}" class="${S.base === k ? 'on' : ''}"><i style="${g ? `background:linear-gradient(120deg,${g})` : ''}">${g ? '' : '<svg viewBox="0 0 120 58" preserveAspectRatio="xMidYMid slice"><path d="M-5 14c30-20 50 16 80 4s35-14 55-6M-5 32c30-20 52 18 82 5s33-14 53-5M-5 50c30-20 54 18 84 6s31-14 51-5"/></svg>'}</i>${l}</button>`).join('')}</div>` +
-    tg('Simple map', 'clean', S.clean, 'Hides park outlines, and buoys and ramps until you zoom in') + tg('Contours', 'contours', S.contours) + tg('Night colours', 'night', S.night) + tg('Turn the map with the boat', 'cup', S.orient === 'c', 'Works while Follow is on') +
-    (S.base === 'depth' ? go('Match colours to this area', '!fit') : '') + go('Depth colours and relief', 'depth') + go('Map layers', 'layers') + `<p class="note">Simple map still outlines no-take and restricted areas. Tap the water for every rule at that spot.</p>`],
+    tg('Simple map', 'clean', S.clean, 'Hides park outlines, and buoys and ramps until you zoom in') + tg('Contours', 'contours', S.contours) + sel('Night colours', 'nightMode', S.nightMode, [['auto', 'Automatic'], ['on', 'On'], ['off', 'Off']]) + tg('Turn the map with the boat', 'cup', S.orient === 'c', 'Works while Follow is on') +
+    (S.base === 'depth' ? '<div class="sec">Colour scale</div>' + scaleBtns() : '') + go('Contour spacing', 'cont') + go('Depth colours and relief', 'depth') + go('Map layers', 'layers') + `<p class="note">Simple map still outlines no-take and restricted areas. Tap the water for every rule at that spot.</p>`],
   layers: ['Map layers', () => '<div class="sec">Fishing rules</div>' + Object.entries(ZN).map(([k, l]) => tg(l, 'lyr.' + k, S.lyr[k])).join('') + '<p class="note">Zones are a guide from government data and can be out of date. Check the current rules with DPIRD before fishing.</p><div class="sec">On the water</div>' + [['fads', 'Fish aggregating devices (FADs)'], ['reefsA', 'Artificial reefs'], ['navaids', 'Navigation aids'], ['ramps', 'Boat ramps'], ['moorings', 'Abrolhos public moorings'], ['places', 'Place names'], ['marks', 'Marks and routes'], ['trails', 'Trails'], ['rings', 'Range rings around the boat']].map(([k, l]) => tg(l, 'lyr.' + k, S.lyr[k])).join('') + sel('Range ring spacing', 'ringD', S.ringD, [[185.2, '0.1 nm'], [463, '0.25 nm'], [926, '0.5 nm'], [1852, '1 nm'], [9260, '5 nm']])],
   marks: ['Marks', () => { const l = marks.filter(m => (m.n + ' ' + m.note).toLowerCase().includes(find.toLowerCase())).sort((a, b) => fix ? dist(fix.p, a.p) - dist(fix.p, b.p) : b.t - a.t); return `<div class="f"><input id="find" placeholder="Search marks" value="${esc(find)}" aria-label="Search marks"></div>` + (l.map(m => `<button class="row" data-go="mark:${m.id}"><img alt="" width="32" height="32" src="${icon(markImg(m))}"><div class="t">${esc(m.n)}<small>${m.d != null ? m.d + ' m deep' : ''} ${esc(m.note || '')}</small></div><span class="v">${from(m.p)}</span></button>`).join('') || `<p class="note">${marks.length ? 'No marks match.' : 'No marks yet. Tap the chart and choose Save mark, or import a GPX file from your sounder.'}</p>`) + `<div class="pad"><button data-go="!import">Import GPX</button><button data-go="!export">Export GPX</button></div>`; }],
   mark: ['Mark', i => { const m = marks.find(q => q.id === i); if (!m) return ''; return `<div class="f"><label>Name</label><input data-m="n" value="${esc(m.n)}" maxlength="60"></div><div class="f"><label>Icon</label><div class="ico">${ICONS.map(k => `<button data-mi="${k}" aria-label="${k}" class="${k === m.i ? 'on' : ''}"><img alt="" width="34" height="34" src="${icon(`m-${k}-${m.c.slice(1)}`)}"></button>`).join('')}</div></div><div class="f"><label>Colour</label><div class="ico" >${COLS.map(k => `<button data-mc="${k}" aria-label="Colour ${k}" class="${k === m.c ? 'on' : ''}" style="opacity:1"><span class="sw" style="background:${k}"></span></button>`).join('')}</div></div><div class="f"><label>Notes</label><textarea data-m="note" rows="3" maxlength="1000">${esc(m.note)}</textarea></div><div class="f"><label>Position</label><input data-m="p" value="${fmt.pos(m.p)}"></div><p class="note">${m.d != null ? `Chart depth ${m.d} m. ` : ''}Saved ${new Date(m.t).toLocaleString('en-AU')}. ${from(m.p)}</p>` + tg('Show on chart', 'mk.hide', !m.hide) + `<div class="pad"><button class="pri" data-go="!goto">Go to</button><button data-go="!show">Show on chart</button><button class="del" data-go="!del">Delete</button></div>`; }],
@@ -377,7 +389,11 @@ const PAN = {
   pos: ['Go to a position', () => `<div class="f"><label>Latitude and longitude</label><input id="ps" placeholder="32 03.123S 115 40.500E"></div><p class="note">Decimal degrees work too: -32.0521, 115.6750</p><div class="pad"><button class="pri" data-go="!pshow">Show</button><button data-go="!pmark">Save as mark</button></div>`],
   anchor: ['Anchor watch', () => `<p class="note">Sounds an alarm if the boat leaves the circle. Keep this app open with the screen on.</p><div class="f"><label>Circle radius, metres</label><input id="ar" type="number" min="10" value="${anchor?.r || 40}"></div><div class="pad"><button class="${anchor ? 'del' : 'pri'}" data-go="!anc">${anchor ? 'Turn off' : 'Set here'}</button></div>`],
   alarms: ['Alarms', () => tg('Arrival', 'arrOn', S.arrOn) + num('Arrival distance', 'arr', S.arr, 'metres', 10) + tg('Shallow water', 'shOn', S.shOn, 'Uses the chart and tide estimate, not a sounder') + num('Shallow limit', 'shD', S.shD, 'metres under the boat', .5) + num('Boat draft', 'draft', S.draft, 'metres', .1) + tg('Off track', 'xteOn', S.xteOn) + num('Off track limit', 'xteD', S.xteD, 'metres', 10)],
-  settings: ['Settings', () => sel('Distance', 'du', S.du, [['nm', 'Nautical miles'], ['km', 'Kilometres']]) + sel('Speed', 'su', S.su, [['kn', 'Knots'], ['km/h', 'km/h']]) + sel('Tide station', 'station', S.station, [['', 'Nearest'], ...tides.j.stations.map(s => [s.n, s.n]).sort()]) + tg('Night colours', 'night', S.night) + tg('Keep the screen on', 'wake', S.wake) + go('Simulator', '!sim', sim ? 'On' : 'Off', 'Try the app without GPS') + go('Offline maps', '!files') + go('Back up everything', '!backup') + go('Restore a backup', '!restore') + go('About the data', 'about')],
+  settings: ['Settings', () => '<div class="sec">Colour scale</div>' + scaleBtns() + `<p class="note">Now ${scaleNow()}. Auto matches the colours to the depths on screen as you move.</p><div class="sec">Automatic</div>` +
+    tg('Start GPS when the app opens', 'gpsAuto', S.gpsAuto) + tg('Return to my boat', 'back', S.back, 'When moving, 30 seconds after you last touch the map') + sel('Night colours', 'nightMode', S.nightMode, [['auto', 'Automatic'], ['on', 'On'], ['off', 'Off']]) + (S.nightMode === 'auto' ? '<p class="note">Automatic is from sunset to sunrise while GPS is on.</p>' : '') + tg('Keep the screen on', 'wake', S.wake, 'While GPS is on') +
+    '<div class="sec">Units</div>' + sel('Distance', 'du', S.du, [['nm', 'Nautical miles'], ['km', 'Kilometres']]) + sel('Speed', 'su', S.su, [['kn', 'Knots'], ['km/h', 'km/h']]) +
+    '<div class="sec">Your data</div>' + go('Offline maps', '!files') + go('Back up everything', '!backup') + go('Restore a backup', '!restore') + '<div class="sec">More</div>' + go('Advanced', 'adv') + go('About the data', 'about')],
+  adv: ['Advanced', () => sel('Tide station', 'station', S.station, [['', 'Nearest'], ...tides.j.stations.map(s => [s.n, s.n]).sort()]) + go('Depth colours and relief', 'depth') + go('Contours', 'cont') + go('Map layers', 'layers') + go('Simulator', '!sim', sim ? 'On' : 'Off', 'Try the app without GPS')],
   about: ['About the data', () => `<p class="note"><b>Not for navigation.</b> This chart does not show every hazard. Carry official charts and use your sounder.</p><p class="note">Depths are metres below lowest astronomical tide (chart datum). National and 30 m grids mix tide references close to shore, so depths there can be out by more, especially north of Exmouth.</p><p class="note">Sources, all CC BY unless stated: Geoscience Australia AusBathyTopo 2026 (250 m, Perth 30 m) and AusSeabed surveys, including material from the Australian Hydrographic Office; AIMS and Geoscience Australia North West Shelf model; WA Department of Transport 5 m surveys, tide gauges and navigation aids; DPIRD and DBCA zones, ramps, moorings, FADs and artificial reefs; Australian Marine Parks. DBCA marine park zones are CC BY-NC. Offshore tides: EOT20, Hart-Davis et al. 2021. Land: © OpenStreetMap contributors, ODbL. Map engine: MapLibre and PMTiles.</p><p class="note">Merged, shifted between tide references and resampled for this app. The source agencies do not endorse it.</p>`]
 };
 const icons = {}, icon = n => icons[n] ||= draw(n).toDataURL();
@@ -388,7 +404,7 @@ $('#pclose').onclick = closePanel; $('#pback').onclick = () => { panelStack.pop(
 const cp = () => panelStack[panelStack.length - 1];
 $('#pb').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return; if (b.dataset.base) { closePanel(); return setBase(b.dataset.base); } const g = b.dataset.go, a = cp()?.a;
-  if (b.dataset.max) { S.min = 0; S.max = +b.dataset.max; redraw(); return refresh(); }
+  if (b.dataset.scale) return;
   if (b.dataset.mi || b.dataset.mc) { const m = marks.find(q => q.id === a); if (b.dataset.mi) newMark.i = m.i = b.dataset.mi; else newMark.c = m.c = b.dataset.mc; saveD('marks'); drawMarks(); return refresh(); }
   if (!g) return; if (g[0] === '!') return act(g.slice(1), a); const [k, v] = g.split(':'); openPanel(k, v);
 });
@@ -404,8 +420,8 @@ $('#pb').addEventListener('change', e => {
   let v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Math.max(0, +t.value || 0) : t.value; if (['dens', 'ringD'].includes(k)) v = +v;
   if (k.startsWith('lyr.')) { const l = k.slice(4); S.lyr[l] = v; save(); if (S.clean) { if (v) S.clean = false; return restyle(); } const ids = { ...Object.fromEntries(Object.keys(ZC).map(z => [z, ['z-' + z, 'zo-' + z]])), places: ['places', 'reefs'], marks: ['marks', 'marksN', 'routes', 'routesC'] }[l] || [l]; ids.forEach(i => map.getLayer(i) && map.setLayoutProperty(i, 'visibility', v ? 'visible' : 'none')); return drawWork(); }
   if (k === 'cup') { S.orient = v ? 'c' : 'n'; if (!v) map.easeTo({ bearing: 0 }); else if (fix && follow) track(); sideState(); return save(); }
-  S[k] = v; if (k === 'clean') return restyle(); if (k === 'max' || k === 'min') { if (S.max <= S.min) S.max = S.min + 1; refresh(); }
-  if (k === 'night') return restyle(); if (k === 'contours') ['cont', 'contL'].forEach(i => map.setLayoutProperty(i, 'visibility', v ? 'visible' : 'none'));
+  S[k] = v; if (k === 'gpsAuto' && v && watch == null && !sim) gpsOn(); if (k === 'clean') return restyle(); if (k === 'max' || k === 'min') { S.auto = false; if (S.max <= S.min) S.max = S.min + 1; refresh(); }
+  if (k === 'nightMode') { save(); return nightCheck(); } if (k === 'contours') ['cont', 'contL'].forEach(i => map.setLayoutProperty(i, 'visibility', v ? 'visible' : 'none'));
   if (k === 'station') pickStation(); if (k === 'ringD') drawWork(); if (['pal', 'min', 'max', 'log', 'hlOn', 'hl0', 'hl1', 'safety', 'tideOn', 'dens'].includes(k)) redraw(); save(); hud();
 });
 const bbox = l => l.reduce((b, p) => b.extend(p.slice(0, 2)), new ml.LngLatBounds(l[0].slice(0, 2), l[0].slice(0, 2)));
@@ -441,21 +457,37 @@ function toggleRec() {
   recPill(); drawTrails();
 }
 const recPill = () => pill('#rec', rec ? 'on' : 'off', rec ? 'Recording' : 'Trail off');
-$('#rec').onclick = toggleRec; $('#gps').onclick = () => { if (sim) simOff(); else if (watch != null) gpsOff(); else gpsOn(); };
+$('#rec').onclick = toggleRec; $('#gps').onclick = () => { if (sim) simOff(); else if (watch != null) { S.gpsAuto = false; save(); gpsOff(); nightCheck(); } else gpsOn(1); };
 function toast(t, b, f) { const e = $('#toast'); e.hidden = false; e.innerHTML = `<span>${esc(t)}</span>${b ? `<button>${b}</button>` : ''}`; if (b) e.querySelector('button').onclick = () => { f(); e.hidden = true; }; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, b ? 6000 : 2600); }
 
 /* ---------- side buttons, scale, legend ---------- */
-function sideState() { $('[data-a=follow]').classList.toggle('on', follow); $('[data-a=orient]').hidden = S.orient === 'n' && Math.abs(map?.getBearing() || 0) < 1; $('#north').style.transform = `rotate(${-(map?.getBearing() || 0)}deg)`; }
+function sideState() { $('[data-a=scale]').hidden = S.base !== 'depth'; $('[data-a=follow]').classList.toggle('on', follow); $('[data-a=orient]').hidden = S.orient === 'n' && Math.abs(map?.getBearing() || 0) < 1; $('#north').style.transform = `rotate(${-(map?.getBearing() || 0)}deg)`; }
 $('#side').onclick = e => {
   const a = e.target.closest('button')?.dataset.a;
-  if (a === 'follow') { follow = !follow; if (follow) { if (fix) { if (map.getZoom() < 11) map.jumpTo({ center: fix.p, zoom: 13 }); track(); } else if (!sim) gpsOn(); } sideState(); }
+  if (a === 'follow') { follow = !follow; if (follow) { if (fix) { if (map.getZoom() < 11) map.jumpTo({ center: fix.p, zoom: 13 }); track(); } else if (!sim) gpsOn(); } else lastTouch = Date.now(); sideState(); }
   if (a === 'orient') { S.orient = S.orient === 'n' ? 'c' : 'n'; save(); if (S.orient === 'n') map.easeTo({ bearing: 0 }); else if (fix && follow) track(); else toast('Course up turns the chart while Follow is on.'); sideState(); }
   if (a === 'course') { closePanel(); if (cur) goTo([cur.p], cur.n || 'Dropped pin'); else if (mode?.k === 'course') endMode(); else startMode('course'); }
   if (a === 'mark') { const m = newMark(cur?.p || (fix ? fix.p : map.getCenter().toArray())); closeCur(); toast(`${m.n} saved${fix ? '' : ' at screen centre'}`, 'Edit', () => openPanel('mark', m.id)); }
-  if (a === 'view') openPanel('view');
+  if (a === 'view') openPanel('view'); if (a === 'scale') $('#sbar') ? closeCur() : scaleBar();
 };
 $('#zin').onclick = () => map.zoomIn(); $('#zout').onclick = () => map.zoomOut();
-async function fitColours() { const b = map.getBounds(), r = await ask('range', { w: b.getWest(), e: b.getEast(), s: b.getSouth(), n: b.getNorth() }); if (!r) return toast('No depth data on screen.'); const p = r[1] - r[0] < 4 ? 1 : 0; S.min = Math.max(0, Math.floor(r[0] - p)); S.max = Math.max(S.min + 2, Math.ceil(r[1] + p)); redraw(1); toast(`Colours now span ${S.min} to ${S.max} m`, 'Reset', () => { S.min = 0; S.max = 60; redraw(1); }); refresh(); }
+/* colour scale: automatic for the depths on screen, or fixed by the buttons */
+const STEPS = [10, 20, 40, 60, 120, 200, 1000];
+async function fitColours(auto) {
+  if (S.base !== 'depth') return; const b = map.getBounds(), r = await ask('range', { w: b.getWest(), e: b.getEast(), s: b.getSouth(), n: b.getNorth() }); if (auto && !S.auto) return;
+  if (!r) return auto ? 0 : toast('No depth data on screen.');
+  let [lo, hi] = r; if (auto && lo < 100) hi = Math.min(hi, 250); /* a wide view keeps the coast readable */
+  const sp = hi - lo, k = !auto || sp < 10 ? 1 : sp < 40 ? 2 : sp < 150 ? 10 : 50, a = Math.max(0, Math.floor(lo / k) * k), z = Math.max(a + 4, Math.ceil(hi / k) * k);
+  if (auto && Math.abs(a - S.min) + Math.abs(z - S.max) <= (S.max - S.min) * .15) return; /* small changes would only flicker */
+  S.min = a; S.max = z; redraw(1); scaleUI();
+}
+function autoFit() { if (!S.auto || S.base !== 'depth') return; clearTimeout(autoFit.t); autoFit.t = setTimeout(() => { autoFit.at = Date.now(); fitColours(1).catch(() => {}); }, follow ? Math.max(500, 8000 - Date.now() + (autoFit.at || 0)) : 450); }
+function setScale(v) { if (v === 'auto') { S.auto = true; save(); scaleUI(); return fitColours(1); } S.auto = false; if (v === 'here') return fitColours().then(() => { save(); scaleUI(); }); S.min = 0; S.max = +v; redraw(1); scaleUI(); }
+const scaleBtns = () => { const on = S.auto ? 'auto' : S.min === 0 ? String(S.max) : ''; return `<div class="chips">${[['auto', 'Auto'], ['here', 'This area'], ...STEPS.map(v => [String(v), v + ' m'])].map(([k, l]) => `<button data-scale="${k}" class="${k === on ? 'on' : ''}">${l}</button>`).join('')}</div>`; };
+const scaleNow = () => `${S.min} to ${S.max} m${S.auto ? ', automatic' : ''}`;
+function scaleBar() { closePanel(); if (mode) endMode(); else closeCur(); $('#cursor').hidden = false; $('#stage').classList.add('shift'); $('#cursor').innerHTML = `<div class="card" id="sbar"><div class="r1"><p>Colour scale</p><p class="now">${scaleNow()}</p><button class="x2" data-c="shut">Done</button></div>${scaleBtns()}</div>`; }
+function scaleUI() { if ($('#sbar')) { const x = $('#sbar .chips').scrollLeft; scaleBar(); $('#sbar .chips').scrollLeft = x; } else refresh(); }
+document.addEventListener('click', e => { const b = e.target.closest?.('[data-scale]'); if (b) setScale(b.dataset.scale); });
 function scale() { const y = map.getContainer().clientHeight / 2, m = map.unproject([0, y]).distanceTo(map.unproject([100, y])), u = S.du === 'nm' ? 1852 : 1000; const n = [5, 10, 20, 50, 100, 200, ...[.25, .5, 1, 2, 5, 10, 20, 50, 100, 200, 500].map(k => k * u)].filter(v => v <= m * 1.4).pop() || 5; $('#scale').style.width = n / m * 100 + 'px'; $('#scale').textContent = n < u * .24 ? n + ' m' : +(n / u).toFixed(2) + ' ' + S.du; }
 const GR = { relief: '#96141e,#d63a22 6%,#f38c2a 14%,#fad64a 24%,#96ce5c 36%,#3ab284 48%,#2496be 60%,#2664be 74%,#2c3696 88%,#22185c', chart: '#589ed4,#7ab8e2 12%,#a4d0ee 28%,#cae4f5 50%,#e6f2fa 75%,#fafdff', ocean: '#d6f4f0,#96dee6 10%,#58b4dc 25%,#3080c4 45%,#1c4e96 70%,#0c2054', grey: '#fafafa,#a0a4aa 50%,#3c4048', night: '#803a22,#705630 15%,#2c5c54 35%,#1c3e68 65%,#101c3e' };
 function legend() { const e = $('#legend'); e.hidden = S.base === 'plain'; const lg = S.log ? Math.max(2, S.max / 12) : 0, sp = S.max - S.min, mid = lg ? S.min + lg * (Math.exp(Math.log1p(sp / lg) / 2) - 1) : S.min + sp / 2; $('#legend').innerHTML = `<i style="background:linear-gradient(90deg,${GR[S.night ? 'night' : S.pal]})"></i><div><span>${S.min}</span><span>${Math.round(mid)}</span><span>${S.max}+ m</span></div>`; }
@@ -563,7 +595,7 @@ async function fileAct(a) {
 (async () => {
   try {
     const [s, m, r, t, rc, nv] = await Promise.all(['set', 'marks', 'routes', 'trails', 'rec', 'nav'].map(k => store.get(k)));
-    if (s) S = { ...DEF, ...s, lyr: { ...DEF.lyr, ...s.lyr } }; marks = m || []; routes = r || []; trails = t || []; rec = rc || null; nav = nv || null;
+    if (s) S = { ...DEF, ...s, lyr: { ...DEF.lyr, ...s.lyr } }; if (s?.night && !s.nightMode) S.nightMode = 'on'; S.night = S.nightMode === 'on' || S.nightMode === 'auto' && S.gpsAuto && dark(S.view); marks = m || []; routes = r || []; trails = t || []; rec = rc || null; nav = nv || null;
   } catch { toast('Saved marks could not be opened in this browser mode.'); }
   [tides, datum] = await Promise.all([getJ('data/tides.json').then(j => new Tides(j)), getJ('data/datum.json')]);
   { const a = await getJ('data/fads.geojson'), b = await store.get('fads').catch(() => null); fads = b?.t > a.t ? b : a; reefs = await store.get('reefs').catch(() => null); }
@@ -579,8 +611,9 @@ async function fileAct(a) {
   map.on('moveend', () => { clearTimeout(moving); moving = setTimeout(() => $('#stage').classList.remove('moving'), 350); });
   for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, e => e.preventDefault(), { passive: false }); /* stops iPhone zooming the whole page */
   addEventListener('resize', () => { scrollTo(0, 0); setTimeout(() => map.resize(), 300); });
-  map.on('dragstart', () => { if (follow) { follow = false; sideState(); } });
-  map.on('moveend', () => { const c = map.getCenter(); S.view = [c.lng, c.lat, map.getZoom(), map.getBearing()]; save(); if (!S.station) { pickStation(); hud(); } });
+  map.on('dragstart', () => { goBoat = false; if (follow) { follow = false; sideState(); } });
+  for (const t of ['pointerdown', 'wheel']) $('#stage').addEventListener(t, () => lastTouch = Date.now(), { capture: true, passive: true });
+  map.on('moveend', () => { const c = map.getCenter(); S.view = [c.lng, c.lat, map.getZoom(), map.getBearing()]; save(); if (!S.station) { pickStation(); hud(); } autoFit(); });
   map.on('click', e => {
     const p = e.lngLat.toArray(); if (mode?.k === 'course') {
       const x = 14, b = [[e.point.x - x, e.point.y - x], [e.point.x + x, e.point.y + x]], h = map.queryRenderedFeatures(b, { layers: ['marks', 'fads', 'reefsA', 'ramps', 'moorings'] })[0], n = h?.properties.n; endMode();
@@ -596,7 +629,8 @@ async function fileAct(a) {
     setCur(c, `<div class="place">${esc(q.n)}</div><p>${esc(f.layer.id === 'navaids' ? q.d : f.layer.id === 'ramps' ? `${q.s} boat ramp${q.l ? `, ${q.l} lane${q.l > 1 ? 's' : ''}` : ''}${q.p ? `, ${q.p} trailer bays` : ''}` : `Public mooring, vessels to ${q.v} m`)}</p>`);
   });
   sideState(); recPill(); hud(); legend(); $('#map').classList.toggle('night', S.night);
-  if (rec) gpsOn();
+  if (S.gpsAuto) gpsOn(1); else if (rec) gpsOn();
+  setInterval(nightCheck, 60000); nightCheck(); map.once('idle', autoFit);
   if (!ok) toast('The depth map could not be opened. See Menu, Settings, Offline maps.');
   setInterval(() => { if (S.tideOn && Math.abs((optsAt.get(ver)?.tide || 0) - tideNow()) > .15) redraw(1); }, 60000);
   if ('serviceWorker' in navigator && isSecureContext) offline();
