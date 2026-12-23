@@ -7,7 +7,7 @@ const FC = f => ({ type: 'FeatureCollection', features: f }), PT = (c, p = {}) =
 
 /* ---------- state ---------- */
 const DEF = {
-  pal: 'relief', shade: 1, min: 0, max: 60, log: true, tideOn: false, safety: 0, hlOn: false, hl0: 15, hl1: 25, contours: true, dens: 0,
+  base: 'depth', clean: true, pal: 'relief', shade: 1, min: 0, max: 60, log: true, tideOn: false, safety: 0, hlOn: false, hl0: 15, hl1: 25, contours: true, dens: 0,
   lyr: { sanctuary: true, restricted: true, habitat: true, park: true, commonwealth: true, demersal: false, navaids: true, ramps: true, moorings: true, fads: true, reefsA: true, marks: true, trails: true, places: true, rings: false },
   du: 'nm', su: 'kn', orient: 'n', night: false, wake: true, draft: 0, arr: 50, arrOn: true, shOn: false, shD: 3, xteOn: false, xteD: 100, station: '', ringD: 926, view: [115.62, -31.99, 11.3, 0]
 };
@@ -35,7 +35,7 @@ async function fadLive() {
     setS('fads', fads); await store.set('fads', fads);
   } catch { /* offline: keep the saved copy */ }
 }
-let page = '', panelStack = [];
+let moving, page = '', panelStack = [];
 
 /* ---------- depth engine ---------- */
 const NW = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
@@ -51,7 +51,7 @@ function ask(job, a, k = 0, signal) {
 const optsAt = new Map(); let ver = 0;
 const tideNow = () => stn && tides ? tides.height(stn, Date.now()) ?? 0 : 0;
 function depthOpts() {
-  optsAt.set(++ver, { pal: S.night ? 'night' : S.pal, shade: S.shade, min: S.min, max: S.max, log: S.log ? Math.max(2, S.max / 12) : 0, tide: S.tideOn ? Math.round(tideNow() * 10) / 10 : 0, safety: S.safety, hlOn: S.hlOn, hl0: S.hl0, hl1: S.hl1, dens: S.dens });
+  optsAt.set(++ver, { pal: S.base === 'depth' ? S.night ? 'night' : S.pal : S.night ? 'plainN' : 'plain', shade: S.base === 'depth' ? S.shade : 0, min: S.min, max: S.max, log: S.log ? Math.max(2, S.max / 12) : 0, tide: S.tideOn ? Math.round(tideNow() * 10) / 10 : 0, safety: S.safety, hlOn: S.hlOn, hl0: S.hl0, hl1: S.hl1, dens: S.dens });
   if (optsAt.size > 8) optsAt.delete(optsAt.keys().next().value);
   return ver;
 }
@@ -83,12 +83,12 @@ const vis = v => ({ visibility: v ? 'visible' : 'none' });
 const ZC = { sanctuary: '#e0182d', restricted: '#ff8a1f', habitat: '#0f8f5b', park: '#2f6fb3', commonwealth: '#7446b8', demersal: '#b0246f' };
 const ZN = { sanctuary: 'No-fishing and sanctuary zones', restricted: 'Restricted and special zones', habitat: 'Fish habitat protection areas', park: 'State marine park boundaries', commonwealth: 'Commonwealth marine parks', demersal: 'Demersal scalefish order areas' };
 function style() {
-  const v = depthOpts(), L = S.lyr, e = 'land';
+  const v = depthOpts(), C = S.clean, L = C ? { ...S.lyr, habitat: false, park: false, commonwealth: false, demersal: false } : S.lyr, e = 'land', G = S.base !== 'depth';
   const zl = Object.keys(ZC).flatMap(k => [
-    { id: 'z-' + k, type: 'fill', source: 'zones', filter: ['==', 'c', k], layout: vis(L[k]), paint: { 'fill-color': ZC[k], 'fill-opacity': k === 'sanctuary' ? .2 : k === 'park' || k === 'commonwealth' ? .03 : .1 } },
-    { id: 'zo-' + k, type: 'line', source: 'zones', filter: ['==', 'c', k], layout: vis(L[k]), paint: { 'line-color': ZC[k], 'line-width': k === 'sanctuary' ? 2.4 : 1.6, ...(k === 'park' || k === 'commonwealth' ? { 'line-dasharray': [5, 3] } : {}) } }]);
+    { id: 'z-' + k, type: 'fill', source: 'zones', filter: ['==', 'c', k], layout: vis(L[k]), paint: { 'fill-color': ZC[k], 'fill-opacity': k === 'sanctuary' ? C ? .12 : .2 : C ? 0 : k === 'park' || k === 'commonwealth' ? .03 : .1 } },
+    { id: 'zo-' + k, type: 'line', source: 'zones', filter: ['==', 'c', k], layout: vis(L[k]), paint: { 'line-color': ZC[k], 'line-width': (k === 'sanctuary' ? 2.4 : 1.6) * (C ? .7 : 1), ...(k === 'park' || k === 'commonwealth' ? { 'line-dasharray': [5, 3] } : {}) } }]);
   const src = n => ({ type: 'geojson', data: FC([]) });
-  const N = (d, n) => S.night ? n : d;
+  const N = (d, n, g) => S.night ? n : G && g || d;
   return {
     version: 8,
     sources: {
@@ -99,17 +99,18 @@ function style() {
       trails: src(), live: src(), routes: src(), work: src(), nav: src(), marks: src(), boat: src(), cur: src()
     },
     layers: [
-      { id: 'bg', type: 'background', paint: { 'background-color': N('#cfe3ee', '#0b141a') } },
-      { id: 'earth', type: 'fill', source: e, 'source-layer': 'earth', filter: ['!=', ['geometry-type'], 'Point'], paint: { 'fill-color': N('#efe2b4', '#2a251b'), 'fill-antialias': true } },
-      { id: 'green', type: 'fill', source: e, 'source-layer': 'landuse', filter: ['in', ['get', 'kind'], ['literal', ['park', 'forest', 'wood', 'nature_reserve', 'national_park', 'scrub']]], paint: { 'fill-color': N('#d9dcab', '#262a1c') } },
-      { id: 'urban', type: 'fill', source: e, 'source-layer': 'landuse', filter: ['in', ['get', 'kind'], ['literal', ['residential', 'industrial', 'commercial']]], paint: { 'fill-color': N('#e2d3a2', '#332c1f') } },
-      { id: 'beach', type: 'fill', source: e, 'source-layer': 'landuse', filter: ['==', ['get', 'kind'], 'beach'], paint: { 'fill-color': N('#fbf3d2', '#3a3323') } },
-      { id: 'water', type: 'fill', source: e, 'source-layer': 'water', filter: ['match', ['geometry-type'], ['Polygon', 'MultiPolygon'], ['!=', ['get', 'kind'], 'swimming_pool'], false], paint: { 'fill-color': N('#bfdcec', '#14232c') } },
+      { id: 'bg', type: 'background', paint: { 'background-color': N('#cfe3ee', '#0b141a', '#d3d9dc') } },
+      { id: 'earth', type: 'fill', source: e, 'source-layer': 'earth', filter: ['!=', ['geometry-type'], 'Point'], paint: { 'fill-color': N('#efe2b4', '#2a251b', '#f3f1ec'), 'fill-antialias': true } },
+      { id: 'green', type: 'fill', source: e, 'source-layer': 'landuse', filter: ['in', ['get', 'kind'], ['literal', ['park', 'forest', 'wood', 'nature_reserve', 'national_park', 'scrub']]], paint: { 'fill-color': N('#d9dcab', '#262a1c', '#e9ebe4') } },
+      { id: 'urban', type: 'fill', source: e, 'source-layer': 'landuse', filter: ['in', ['get', 'kind'], ['literal', ['residential', 'industrial', 'commercial']]], paint: { 'fill-color': N('#e2d3a2', '#332c1f', '#e6e3dd') } },
+      { id: 'beach', type: 'fill', source: e, 'source-layer': 'landuse', filter: ['==', ['get', 'kind'], 'beach'], paint: { 'fill-color': N('#fbf3d2', '#3a3323', '#f8f6f0') } },
+      { id: 'water', type: 'fill', source: e, 'source-layer': 'water', filter: ['match', ['geometry-type'], ['Polygon', 'MultiPolygon'], ['!=', ['get', 'kind'], 'swimming_pool'], false], paint: { 'fill-color': N('#bfdcec', '#14232c', '#cfd6da') } },
       { id: 'depth', type: 'raster', source: 'depth', paint: { 'raster-fade-duration': 120, 'raster-resampling': 'linear' } },
-      { id: 'lakes', type: 'fill', source: e, 'source-layer': 'water', filter: ['all', ['match', ['geometry-type'], ['Polygon', 'MultiPolygon'], true, false], ['any', ['in', ['get', 'kind_detail'], ['literal', ['lake', 'basin', 'reservoir', 'pond', 'wastewater']]], ['all', ['==', ['get', 'kind'], 'water'], ['!', ['has', 'kind_detail']], ['>', ['distance', { type: 'Point', coordinates: [115.7, -33.27] }], 6000]]]], paint: { 'fill-color': N('#bfdcec', '#14232c') } },
-      { id: 'roads', type: 'line', source: e, 'source-layer': 'roads', minzoom: 8, filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road', 'minor_road']]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'kind'], 'highway', N('#c98a4b', '#6b4a2a'), 'major_road', N('#d9b47c', '#54432c'), N('#fffaf0', '#40372a')], 'line-width': ['interpolate', ['linear'], ['zoom'], 8, ['match', ['get', 'kind'], 'highway', 1.4, 'major_road', .7, 0], 14, ['match', ['get', 'kind'], 'highway', 4, 'major_road', 3, 1.6]] } },
-      { id: 'cont', type: 'line', source: 'cont', 'source-layer': 'c', layout: { ...vis(S.contours), 'line-join': 'round' }, paint: { 'line-color': S.night ? '#9fb3c0' : '#0b2236', 'line-opacity': ['case', ['==', ['get', 'm'], 1], .72, .36], 'line-width': ['case', ['==', ['get', 'm'], 1], 1.15, .7] } },
-      { id: 'contL', type: 'symbol', source: 'cont', 'source-layer': 'c', filter: ['>', ['get', 'd'], 0], layout: { ...vis(S.contours), 'symbol-placement': 'line', 'symbol-spacing': 260, 'text-field': ['to-string', ['get', 'd']], 'text-font': F1, 'text-size': ['case', ['==', ['get', 'm'], 1], 12.5, 11], 'text-max-angle': 32, 'text-padding': 5 }, paint: { 'text-color': S.night ? '#dce6ec' : '#0b2236', 'text-halo-color': S.night ? '#0b1218' : 'rgba(255,255,255,.88)', 'text-halo-width': 1.6 } },
+      { id: 'lakes', type: 'fill', source: e, 'source-layer': 'water', filter: ['all', ['match', ['geometry-type'], ['Polygon', 'MultiPolygon'], true, false], ['any', ['in', ['get', 'kind_detail'], ['literal', ['lake', 'basin', 'reservoir', 'pond', 'wastewater']]], ['all', ['==', ['get', 'kind'], 'water'], ['!', ['has', 'kind_detail']], ['>', ['distance', { type: 'Point', coordinates: [115.7, -33.27] }], 6000]]]], paint: { 'fill-color': N('#bfdcec', '#14232c', '#cfd6da') } },
+      ...(G ? [{ id: 'coast', type: 'line', source: e, 'source-layer': 'earth', filter: ['!=', ['geometry-type'], 'Point'], paint: { 'line-color': N('#5a6a72', '#8a9aa2'), 'line-width': 1.2 } }] : []),
+      { id: 'roads', type: 'line', source: e, 'source-layer': 'roads', minzoom: 8, filter: ['in', ['get', 'kind'], ['literal', ['highway', 'major_road', 'minor_road']]], layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': ['match', ['get', 'kind'], 'highway', N('#c98a4b', '#6b4a2a', '#b9b4aa'), 'major_road', N('#d9b47c', '#54432c', '#cbc7be'), N('#fffaf0', '#40372a')], 'line-width': ['interpolate', ['linear'], ['zoom'], 8, ['match', ['get', 'kind'], 'highway', 1.4, 'major_road', .7, 0], 14, ['match', ['get', 'kind'], 'highway', 4, 'major_road', 3, 1.6]] } },
+      { id: 'cont', type: 'line', source: 'cont', 'source-layer': 'c', layout: { ...vis(S.contours), 'line-join': 'round' }, paint: { 'line-color': S.night ? '#9fb3c0' : G ? '#2f5f7c' : '#0b2236', 'line-opacity': G ? ['case', ['==', ['get', 'm'], 1], .95, .7] : ['case', ['==', ['get', 'm'], 1], .72, .36], 'line-width': ['case', ['==', ['get', 'm'], 1], 1.15, .7] } },
+      { id: 'contL', type: 'symbol', source: 'cont', 'source-layer': 'c', filter: ['>', ['get', 'd'], 0], layout: { ...vis(S.contours), 'symbol-placement': 'line', 'symbol-spacing': G ? 170 : 260, 'text-field': ['to-string', ['get', 'd']], 'text-font': F1, 'text-size': ['case', ['==', ['get', 'm'], 1], 12.5, 11], 'text-max-angle': 32, 'text-padding': 5 }, paint: { 'text-color': S.night ? '#dce6ec' : '#0b2236', 'text-halo-color': S.night ? '#0b1218' : 'rgba(255,255,255,.88)', 'text-halo-width': 1.6 } },
       ...zl,
       { id: 'trails', type: 'line', source: 'trails', layout: { ...vis(L.trails), 'line-join': 'round' }, paint: { 'line-color': ['get', 'c'], 'line-width': 2.6 } },
       { id: 'live', type: 'line', source: 'live', layout: { 'line-join': 'round' }, paint: { 'line-color': '#9ee7e0', 'line-width': 2.5 } },
@@ -124,11 +125,11 @@ function style() {
       { id: 'workT', type: 'symbol', source: 'work', filter: ['has', 't'], layout: { 'text-field': ['get', 't'], 'text-font': F1, 'text-size': 13, 'text-offset': [0, -1.2], 'text-allow-overlap': true }, paint: { ...TX } },
       { id: 'places', type: 'symbol', source: e, 'source-layer': 'places', minzoom: 6, filter: ['in', ['get', 'kind'], ['literal', ['locality', 'neighbourhood']]], layout: { ...vis(L.places), 'text-field': ['get', 'name'], 'text-font': F2, 'text-size': ['interpolate', ['linear'], ['zoom'], 7, 11, 13, 14], 'text-max-width': 8, 'symbol-sort-key': ['coalesce', ['get', 'min_zoom'], 10], 'text-padding': 6 }, paint: { ...TX } },
       { id: 'reefs', type: 'symbol', source: e, 'source-layer': 'water', minzoom: 10, filter: ['==', ['geometry-type'], 'Point'], layout: { ...vis(L.places), 'text-field': ['get', 'name'], 'text-font': F2, 'text-size': 12, 'text-max-width': 7 }, paint: { ...TX, 'text-color': '#cdeeee' } },
-      { id: 'moorings', type: 'symbol', source: 'moorings', minzoom: 9, layout: { ...vis(L.moorings), 'icon-image': 'k-mooring', 'icon-allow-overlap': true } },
-      { id: 'navaids', type: 'symbol', source: 'navaids', minzoom: 9.5, layout: { ...vis(L.navaids), 'icon-image': ['concat', 'a-', ['get', 'k'], '-', ['get', 'l']], 'icon-allow-overlap': ['step', ['zoom'], false, 12, true], 'icon-size': ['interpolate', ['linear'], ['zoom'], 10, .7, 15, 1.1] } },
-      { id: 'ramps', type: 'symbol', source: 'ramps', minzoom: 8.5, layout: { ...vis(L.ramps), 'icon-image': 'k-ramp', 'icon-allow-overlap': ['step', ['zoom'], false, 11, true], 'text-field': ['step', ['zoom'], '', 12.5, ['get', 'n']], 'text-font': F2, 'text-size': 12, 'text-offset': [0, 1.2], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 9 }, paint: { ...TX } },
-      { id: 'reefsA', type: 'symbol', source: 'reefsA', minzoom: 7, layout: { ...vis(L.reefsA), 'icon-image': 'k-reef', 'icon-allow-overlap': true, 'text-field': ['step', ['zoom'], '', 10.5, ['get', 'n']], 'text-font': F2, 'text-size': 14, 'text-anchor': 'left', 'text-offset': [1.3, 0], 'text-optional': true }, paint: { ...TX } },
-      { id: 'fads', type: 'symbol', source: 'fads', minzoom: 6.5, layout: { ...vis(L.fads), 'icon-image': ['case', ['==', ['get', 'up'], 1], 'k-fad', 'k-fad-out'], 'icon-allow-overlap': ['step', ['zoom'], false, 8.5, true], 'text-field': ['step', ['zoom'], '', 9, ['concat', 'FAD ', ['get', 'n']]], 'text-font': F2, 'text-size': 14, 'text-anchor': 'left', 'text-offset': [1.3, 0], 'text-optional': true }, paint: { ...TX } },
+      { id: 'moorings', type: 'symbol', source: 'moorings', minzoom: C ? 11.5 : 9, layout: { ...vis(L.moorings), 'icon-image': 'k-mooring', 'icon-allow-overlap': true } },
+      { id: 'navaids', type: 'symbol', source: 'navaids', minzoom: C ? 12 : 9.5, layout: { ...vis(L.navaids), 'icon-image': ['concat', 'a-', ['get', 'k'], '-', ['get', 'l']], 'icon-allow-overlap': ['step', ['zoom'], false, 12, true], 'icon-size': ['interpolate', ['linear'], ['zoom'], 10, .7, 15, 1.1] } },
+      { id: 'ramps', type: 'symbol', source: 'ramps', minzoom: C ? 11 : 8.5, layout: { ...vis(L.ramps), 'icon-image': 'k-ramp', 'icon-allow-overlap': ['step', ['zoom'], false, 11, true], 'text-field': ['step', ['zoom'], '', 13.5, ['get', 'n']], 'text-font': F2, 'text-size': 12, 'text-offset': [0, 1.2], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 9 }, paint: { ...TX } },
+      { id: 'reefsA', type: 'symbol', source: 'reefsA', minzoom: C ? 8 : 7, layout: { ...vis(L.reefsA), 'icon-image': 'k-reef', 'icon-allow-overlap': true, 'text-field': ['step', ['zoom'], '', 10.5, ['get', 'n']], 'text-font': F2, 'text-size': 14, 'text-anchor': 'left', 'text-offset': [1.3, 0], 'text-optional': true }, paint: { ...TX } },
+      { id: 'fads', type: 'symbol', source: 'fads', minzoom: 6.5, layout: { ...vis(L.fads), 'icon-image': ['case', ['==', ['get', 'up'], 1], 'k-fad', 'k-fad-out'], 'icon-allow-overlap': ['step', ['zoom'], false, 8.5, true], 'text-field': ['step', ['zoom'], '', 9.5, ['concat', 'FAD ', ['get', 'n']]], 'text-font': F2, 'text-size': 14, 'text-anchor': 'left', 'text-offset': [1.3, 0], 'text-optional': true }, paint: { ...TX } },
       { id: 'marks', type: 'symbol', source: 'marks', layout: { ...vis(L.marks), 'icon-image': ['get', 'img'], 'icon-allow-overlap': true, 'text-field': ['step', ['zoom'], '', 9.5, ['get', 'n']], 'text-font': F2, 'text-size': 15, 'text-variable-anchor-offset': ['left', [1.4, 0], 'right', [-1.4, 0]], 'text-justify': 'auto', 'text-optional': true }, paint: { ...TX } },
       { id: 'marksN', type: 'symbol', source: 'marks', filter: ['!=', ['get', 'd'], ''], layout: { ...vis(L.marks), 'text-field': ['get', 'd'], 'text-font': F1, 'text-size': 14, 'text-allow-overlap': true, 'text-ignore-placement': true }, paint: { 'text-color': ['get', 'ink'] } },
       { id: 'cur', type: 'symbol', source: 'cur', layout: { 'icon-image': 'k-cur', 'icon-allow-overlap': true } },
@@ -179,6 +180,8 @@ const setS = (n, d) => map?.getSource(n)?.setData(d);
 const markImg = m => `m-${m.i || 'depth'}-${(m.c || '#9ee7e0').slice(1)}`;
 
 function redraw(now) { clearTimeout(redraw.t); redraw.t = setTimeout(() => { const v = depthOpts(); map.getSource('depth')?.setTiles([`depth://{z}/{x}/{y}?v=${v}`]); map.getSource('cont')?.setTiles([`cont://{z}/{x}/{y}?v=${v}`]); legend(); }, now ? 0 : 180); save(); }
+/* coloured depths, or plain lines */
+function setBase(b) { S.base = b; if (b === 'plain') S.contours = true; restyle(); }
 function restyle() { map.setStyle(style(), { diff: false }); map.once('style.load', drawAll); legend(); save(); $('#map').classList.toggle('night', S.night); }
 const allIcons = () => [...ICONS.flatMap(i => COLS.map(c => `m-${i}-${c.slice(1)}`)), ...['ramp', 'mooring', 'pin', 'reef', 'fad', 'fad-out', 'cur', 'boat', 'boat-old'].map(k => 'k-' + k)].forEach(addIcon);
 function drawAll() { allIcons(); drawMarks(); drawTrails(); drawBoat(); drawNav(); drawWork(); drawCur(); }
@@ -212,11 +215,11 @@ const short = s => s.n.split(' (')[0];
 function hud() {
   if (!stn) return; const old = fix && Date.now() - fix.t > 15000, h = tideNow(), up = tides.height(stn, Date.now() + 6e5) > h, d = under && fix ? -under.e + (S.tideOn ? h : 0) : null, ev = nextTides(4);
   const day = new Date().toLocaleDateString('en-AU', { weekday: 'long', timeZone: 'Australia/Perth' }), u = (x, k) => { const [a, b] = x.split(' '); return `<div><span>${k}</span><b>${a}${b ? ' ' + b : ''}</b></div>`; };
-  const cols = nav && fix ? (q => { const m = dist(fix.p, q); return u(fmt.dist(m, S.du), 'Distance') + u(fmt.deg(bearing(fix.p, q)), 'Bearing') + u(nav.from ? Math.abs(Math.round(xte(nav.from, q, fix.p))) + ' m' : '--', 'Off track') + u(fix.sog > .3 ? fmt.dur(m / fix.sog) : '--', 'To go'); })(nav.pts[nav.k])
+  const cols = nav && fix ? (q => { const m = dist(fix.p, q); return u(fmt.dist(m, S.du), 'Distance') + u(fmt.deg(bearing(fix.p, q)), 'Bearing') + u(nav.from ? Math.abs(Math.round(xte(nav.from, q, fix.p))) + ' m' : '--', 'Off track') + (v => u(v > .3 ? fmt.dur(m / v) : '--', 'To go'))(fix.sog > .3 && fix.cog != null ? fix.sog * Math.cos((bearing(fix.p, q) - fix.cog) * Math.PI / 180) : 0); })(nav.pts[nav.k])
     : ev.map(e => `<div><span>${e.hi ? 'High' : 'Low'}</span><b>${fmt.time(e.t)}</b><i>${e.h.toFixed(2)} m</i></div>`).join('');
   $('#data').innerHTML = `<div class="place">${esc(short(stn))}<span>${day}</span></div><div class="read"><div class="hero">${fix ? (d == null ? '--' : d.toFixed(1)) : h.toFixed(1)}<small>m</small></div><div>${fix
     ? `<p>${d == null ? 'No chart depth here' : 'Charted depth'} \u00b7 Tide ${h.toFixed(1)} m ${up ? '\u2191' : '\u2193'}</p><p><span>${old ? '--' : fmt.speed(fix.sog || 0, S.su)} ${S.su}</span><span>${fix.cog != null && !old ? fmt.deg(fix.cog) : '--'}</span><span>${fmt.pos(fix.p)}</span></p>`
-    : `<p>Tide ${up ? 'rising' : 'falling'}${ev[0] ? ` \u00b7 ${ev[0].hi ? 'High' : 'Low'} ${fmt.time(ev[0].t)}` : ''}</p><p>Tap the water for depth</p>`}</div></div><div class="cols${nav && fix ? '' : ' idle'}">${cols}</div>`;
+    : `<p>Tide ${up ? 'rising' : 'falling'}${ev[0] ? ` \u00b7 ${ev[0].hi ? 'High' : 'Low'} ${fmt.time(ev[0].t)}` : ''}</p><p class="hint">Tap the water for depth</p>`}</div></div><div class="cols${nav && fix ? '' : ' idle'}">${cols}</div>`;
   $('#clock').textContent = fmt.time(Date.now()).replace(/^0/, ''); $('#date').textContent = new Date().toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'Australia/Perth' });
 }
 function pill(id, cls, t) { const e = $(id); e.className = 'pill ' + cls; e.textContent = t; }
@@ -303,14 +306,17 @@ async function setCur(p, hit, name) {
   const z = await zonesAt(p); if (n !== seq) return;
   e.hidden = false; $('#stage').classList.add('shift');
   const dd = d ? -d.e : null, [sn, sq] = d ? SRC[d.src] || SRC[1] : [];
-  e.innerHTML = `<button class="x" aria-label="Close">&times;</button>${hit || ''}
-  <div class="r1"><span class="big${dd == null ? ' word' : ''}">${dd == null ? 'No depth here' : `${Math.abs(dd).toFixed(1)}<small> m</small>`}</span><div><p>${dd == null ? '' : dd < 0 ? 'Dries at lowest tide' : `Lowest tide \u00b7 ${Math.max(0, dd + h).toFixed(1)} m now`}</p><p>${fmt.pos(p)}${fix ? ` &nbsp; ${fmt.dist(dist(fix.p, p), S.du)} at ${fmt.deg(bearing(fix.p, p))}` : ''}</p></div></div>
-  ${d ? `<p>${sn}: ${sq}.${d.src <= 2 && o > 1.5 ? ` Tide reference here is uncertain by up to ${o.toFixed(1)} m.` : ''}</p>` : ''}
-  ${z.map(q => `<p class="z" style="--c:${ZC[q.c]}">${esc(q.n)}. ${esc(q.o)}${q.u ? ` <a href="${esc(q.u)}" target="_blank" rel="noopener">Rules</a>` : ''}</p>`).join('')}
-  <div class="acts"><button class="pri" data-c="mark">Save mark</button><button data-c="go">Go to</button><button data-c="ruler">Measure</button><button data-c="route">Route</button><button data-c="shut">Close</button></div>`;
+const top = z.find(q => q.c === 'sanctuary') || z.find(q => q.c === 'restricted'), zl = q => `<p class="z" style="--c:${ZC[q.c]}">${esc(q.n)}. ${esc(q.o)}${q.u ? ` <a href="${esc(q.u)}" target="_blank" rel="noopener">Rules</a>` : ''}</p>`;
+  e.innerHTML = `<div class="card">${hit || ''}
+  <div class="r1"><span class="big${dd == null ? ' word' : ''}">${dd == null ? 'No depth here' : `${Math.abs(dd).toFixed(1)}<small> m</small>`}</span><div><p>${dd == null ? '' : dd < 0 ? 'Dries at lowest tide' : `${Math.max(0, dd + h).toFixed(1)} m with the tide now`}</p><p>${fix ? `${fmt.dist(dist(fix.p, p), S.du)} at ${fmt.deg(bearing(fix.p, p))}` : fmt.pos(p)}</p></div></div>
+  ${top ? zl(top) : ''}
+  <div class="more" hidden>${fix ? `<p>${fmt.pos(p)}</p>` : ''}${d ? `<p>Depth at lowest tide. ${sn}: ${sq}.${d.src <= 2 && o > 1.5 ? ` Tide reference here is uncertain by up to ${o.toFixed(1)} m.` : ''}</p>` : ''}${z.filter(q => q !== top).map(zl).join('')}<div class="acts"><button data-c="ruler">Measure</button><button data-c="route">Route</button></div></div>
+  <div class="acts"><button class="pri" data-c="go">Go to</button><button class="pri" data-c="mark">Save</button><button data-c="more">${z.length - !!top > 0 ? `More, ${z.length - !!top} rule${z.length - !!top > 1 ? 's' : ''}` : 'More'}</button><button data-c="shut">Close</button></div></div>`;
+  const y = map.project(p).y, lim = innerHeight - e.firstElementChild.offsetHeight - 40; if (y > lim && innerHeight > 520) map.panBy([0, y - lim + 20], { duration: 250 });
 }
 function closeCur() { seq++; cur = null; drawCur(); $('#cursor').hidden = true; $('#stage').classList.remove('shift'); }
 $('#cursor').onclick = e => { const a = e.target.dataset.c, p = cur?.p; if (e.target.className === 'x') return mode ? endMode() : closeCur(); if (!a) return;
+  if (a === 'more') { const m = $('#cursor .more'); m.hidden = !m.hidden; e.target.hidden = true; return; }
   if (a === 'shut') closeCur(); if (a === 'mark') { const n = cur.n; closeCur(); newMark(p, true, n); } if (a === 'go') goTo([p], cur.n || 'chosen spot'); if (a === 'ruler' || a === 'route') { startMode(a, p); }
   if (a === 'undo') { mode.p.pop(); showMode(); } if (a === 'end') endMode(); if (a === 'saver') saveRoute(); if (a === 'edit') { closeCur(); openPanel('mark', e.target.dataset.id); } if (a === 'gom') { const m = marks.find(q => q.id === e.target.dataset.id); goTo([m.p], m.n); } };
 const datumAt = p => { if (!datum) return 0; const i = Math.round((p[0] - datum.w) / datum.r), j = Math.round((datum.n - p[1]) / datum.r); return datum.v[j * datum.nx + i] ?? 0; };
@@ -351,13 +357,16 @@ const from = p => fix ? `${fmt.dist(dist(fix.p, p), S.du)} ${fmt.deg(bearing(fix
 const len = s => { let t = 0; for (let i = 1; i < s.length; i++) t += dist(s[i - 1], s[i]); return t; };
 let find = '';
 const PAN = {
-  menu: ['Menu', () => go(ic('tide') + 'Tides and moon', '!tide') + go(ic('steer') + 'Course', '!steer') + go(ic('depth') + 'Depth colours and relief', 'depth') + go(ic('cont') + 'Contours', 'cont') + go(ic('layers') + 'Map layers', 'layers') + go(ic('marks') + 'Marks', 'marks', marks.length) + go(ic('routes') + 'Routes', 'routes', routes.length) + go(ic('trails') + 'Trails', 'trails', trails.length) + go(ic('pos') + 'Go to a position', 'pos') + go(ic('ruler') + 'Measure distance and seabed', '!ruler') + go(ic('draw') + 'Draw a route', '!route') + go(ic('anchor') + 'Anchor watch', 'anchor', anchor ? 'On' : '') + go(ic('alarm') + 'Alarms', 'alarms') + go(ic('set') + 'Settings', 'settings')],
+  menu: ['Menu', () => go(ic('tide') + 'Tides and moon', '!tide') + go(ic('steer') + 'Course', '!steer') + go(ic('layers') + 'Map view', 'view') + go(ic('depth') + 'Depth colours and relief', 'depth') + go(ic('cont') + 'Contours', 'cont') + go(ic('pos') + 'Map layers', 'layers') + go(ic('marks') + 'Marks', 'marks', marks.length) + go(ic('routes') + 'Routes', 'routes', routes.length) + go(ic('trails') + 'Trails', 'trails', trails.length) + go(ic('pos') + 'Go to a position', 'pos') + go(ic('ruler') + 'Measure distance and seabed', '!ruler') + go(ic('draw') + 'Draw a route', '!route') + go(ic('anchor') + 'Anchor watch', 'anchor', anchor ? 'On' : '') + go(ic('alarm') + 'Alarms', 'alarms') + go(ic('set') + 'Settings', 'settings')],
   depth: ['Depth colours and relief', () => sel('Colours', 'pal', S.pal, [['relief', 'Relief (best for structure)'], ['chart', 'Classic chart'], ['ocean', 'Ocean blues'], ['grey', 'Grey']]) +
     `<div class="f"><label>Shadow strength</label><input type="range" min="0" max="3" step=".1" data-k="shade" value="${S.shade}" aria-label="Shadow strength"></div><div class="sec">Colour range</div><p class="note">Squeeze the range around the depth you fish to make small lumps stand out.</p>` + num('Shallowest', 'min', S.min, 'metres') + num('Deepest', 'max', S.max, 'metres') +
     `<div class="pad">${[20, 40, 60, 120, 200, 1000].map(v => `<button data-max="${v}" >${v} m</button>`).join('')}<button data-go="!fit">Match what is on screen</button></div>` + tg('More colour in the shallows', 'log', S.log) +
     '<div class="sec">Highlight</div>' + tg('Highlight a depth band', 'hlOn', S.hlOn, 'Paints one band pink') + num('From', 'hl0', S.hl0, 'metres') + num('To', 'hl1', S.hl1, 'metres') + num('Shallow water warning', 'safety', S.safety, 'metres, red stripes, 0 is off', .5) +
     '<div class="sec">Tide</div>' + tg('Add the tide to depths', 'tideOn', S.tideOn, 'Off shows depth at lowest tide, like a paper chart')],
   cont: ['Contours', () => tg('Show contours', 'contours', S.contours) + sel('Spacing', 'dens', S.dens, [[-1, 'Fewer'], [0, 'Normal'], [1, 'More'], [2, 'Most']]) + '<p class="note">Lines get closer as you zoom in, down to 0.5 m.</p>'],
+  view: ['Map view', () => `<div class="views">${[['depth', 'Coloured depth', GR[S.pal]], ['plain', 'Plain lines', '']].map(([k, l, g]) => `<button data-base="${k}" class="${S.base === k ? 'on' : ''}"><i style="${g ? `background:linear-gradient(120deg,${g})` : ''}">${g ? '' : '<svg viewBox="0 0 120 58" preserveAspectRatio="xMidYMid slice"><path d="M-5 14c30-20 50 16 80 4s35-14 55-6M-5 32c30-20 52 18 82 5s33-14 53-5M-5 50c30-20 54 18 84 6s31-14 51-5"/></svg>'}</i>${l}</button>`).join('')}</div>` +
+    tg('Simple map', 'clean', S.clean, 'Hides park outlines, and buoys and ramps until you zoom in') + tg('Contours', 'contours', S.contours) + tg('Night colours', 'night', S.night) + tg('Turn the map with the boat', 'cup', S.orient === 'c', 'Works while Follow is on') +
+    (S.base === 'depth' ? go('Match colours to this area', '!fit') : '') + go('Depth colours and relief', 'depth') + go('Map layers', 'layers') + `<p class="note">Simple map still outlines no-take and restricted areas. Tap the water for every rule at that spot.</p>`],
   layers: ['Map layers', () => '<div class="sec">Fishing rules</div>' + Object.entries(ZN).map(([k, l]) => tg(l, 'lyr.' + k, S.lyr[k])).join('') + '<p class="note">Zones are a guide from government data and can be out of date. Check the current rules with DPIRD before fishing.</p><div class="sec">On the water</div>' + [['fads', 'Fish aggregating devices (FADs)'], ['reefsA', 'Artificial reefs'], ['navaids', 'Navigation aids'], ['ramps', 'Boat ramps'], ['moorings', 'Abrolhos public moorings'], ['places', 'Place names'], ['marks', 'Marks and routes'], ['trails', 'Trails'], ['rings', 'Range rings around the boat']].map(([k, l]) => tg(l, 'lyr.' + k, S.lyr[k])).join('') + sel('Range ring spacing', 'ringD', S.ringD, [[185.2, '0.1 nm'], [463, '0.25 nm'], [926, '0.5 nm'], [1852, '1 nm'], [9260, '5 nm']])],
   marks: ['Marks', () => { const l = marks.filter(m => (m.n + ' ' + m.note).toLowerCase().includes(find.toLowerCase())).sort((a, b) => fix ? dist(fix.p, a.p) - dist(fix.p, b.p) : b.t - a.t); return `<div class="f"><input id="find" placeholder="Search marks" value="${esc(find)}" aria-label="Search marks"></div>` + (l.map(m => `<button class="row" data-go="mark:${m.id}"><img alt="" width="32" height="32" src="${icon(markImg(m))}"><div class="t">${esc(m.n)}<small>${m.d != null ? m.d + ' m deep' : ''} ${esc(m.note || '')}</small></div><span class="v">${from(m.p)}</span></button>`).join('') || `<p class="note">${marks.length ? 'No marks match.' : 'No marks yet. Tap the chart and choose Save mark, or import a GPX file from your sounder.'}</p>`) + `<div class="pad"><button data-go="!import">Import GPX</button><button data-go="!export">Export GPX</button></div>`; }],
   mark: ['Mark', i => { const m = marks.find(q => q.id === i); if (!m) return ''; return `<div class="f"><label>Name</label><input data-m="n" value="${esc(m.n)}" maxlength="60"></div><div class="f"><label>Icon</label><div class="ico">${ICONS.map(k => `<button data-mi="${k}" aria-label="${k}" class="${k === m.i ? 'on' : ''}"><img alt="" width="34" height="34" src="${icon(`m-${k}-${m.c.slice(1)}`)}"></button>`).join('')}</div></div><div class="f"><label>Colour</label><div class="ico" >${COLS.map(k => `<button data-mc="${k}" aria-label="Colour ${k}" class="${k === m.c ? 'on' : ''}" style="opacity:1"><span class="sw" style="background:${k}"></span></button>`).join('')}</div></div><div class="f"><label>Notes</label><textarea data-m="note" rows="3" maxlength="1000">${esc(m.note)}</textarea></div><div class="f"><label>Position</label><input data-m="p" value="${fmt.pos(m.p)}"></div><p class="note">${m.d != null ? `Chart depth ${m.d} m. ` : ''}Saved ${new Date(m.t).toLocaleString('en-AU')}. ${from(m.p)}</p>` + tg('Show on chart', 'mk.hide', !m.hide) + `<div class="pad"><button class="pri" data-go="!goto">Go to</button><button data-go="!show">Show on chart</button><button class="del" data-go="!del">Delete</button></div>`; }],
@@ -378,7 +387,7 @@ const closePanel = () => { $('#panel').hidden = true; panelStack = []; };
 $('#pclose').onclick = closePanel; $('#pback').onclick = () => { panelStack.pop(); const p = panelStack.pop(); p ? openPanel(p.k, p.a) : closePanel(); };
 const cp = () => panelStack[panelStack.length - 1];
 $('#pb').addEventListener('click', e => {
-  const b = e.target.closest('button'); if (!b) return; const g = b.dataset.go, a = cp()?.a;
+  const b = e.target.closest('button'); if (!b) return; if (b.dataset.base) { closePanel(); return setBase(b.dataset.base); } const g = b.dataset.go, a = cp()?.a;
   if (b.dataset.max) { S.min = 0; S.max = +b.dataset.max; redraw(); return refresh(); }
   if (b.dataset.mi || b.dataset.mc) { const m = marks.find(q => q.id === a); if (b.dataset.mi) newMark.i = m.i = b.dataset.mi; else newMark.c = m.c = b.dataset.mc; saveD('marks'); drawMarks(); return refresh(); }
   if (!g) return; if (g[0] === '!') return act(g.slice(1), a); const [k, v] = g.split(':'); openPanel(k, v);
@@ -393,8 +402,9 @@ $('#pb').addEventListener('change', e => {
   if (k === 'mk.hide') { marks.find(q => q.id === a).hide = !t.checked; saveD('marks'); return drawMarks(); }
   if (k === 'rt.hide') { L().find(q => q.id === a).hide = !t.checked; sv(); drawMarks(); return drawTrails(); }
   let v = t.type === 'checkbox' ? t.checked : t.type === 'number' ? Math.max(0, +t.value || 0) : t.value; if (['dens', 'ringD'].includes(k)) v = +v;
-  if (k.startsWith('lyr.')) { const l = k.slice(4); S.lyr[l] = v; save(); const ids = { ...Object.fromEntries(Object.keys(ZC).map(z => [z, ['z-' + z, 'zo-' + z]])), places: ['places', 'reefs'], marks: ['marks', 'marksN', 'routes', 'routesC'] }[l] || [l]; ids.forEach(i => map.getLayer(i) && map.setLayoutProperty(i, 'visibility', v ? 'visible' : 'none')); return drawWork(); }
-  S[k] = v; if (k === 'max' || k === 'min') { if (S.max <= S.min) S.max = S.min + 1; refresh(); }
+  if (k.startsWith('lyr.')) { const l = k.slice(4); S.lyr[l] = v; save(); if (S.clean) { if (v) S.clean = false; return restyle(); } const ids = { ...Object.fromEntries(Object.keys(ZC).map(z => [z, ['z-' + z, 'zo-' + z]])), places: ['places', 'reefs'], marks: ['marks', 'marksN', 'routes', 'routesC'] }[l] || [l]; ids.forEach(i => map.getLayer(i) && map.setLayoutProperty(i, 'visibility', v ? 'visible' : 'none')); return drawWork(); }
+  if (k === 'cup') { S.orient = v ? 'c' : 'n'; if (!v) map.easeTo({ bearing: 0 }); else if (fix && follow) track(); sideState(); return save(); }
+  S[k] = v; if (k === 'clean') return restyle(); if (k === 'max' || k === 'min') { if (S.max <= S.min) S.max = S.min + 1; refresh(); }
   if (k === 'night') return restyle(); if (k === 'contours') ['cont', 'contL'].forEach(i => map.setLayoutProperty(i, 'visibility', v ? 'visible' : 'none'));
   if (k === 'station') pickStation(); if (k === 'ringD') drawWork(); if (['pal', 'min', 'max', 'log', 'hlOn', 'hl0', 'hl1', 'safety', 'tideOn', 'dens'].includes(k)) redraw(); save(); hud();
 });
@@ -432,23 +442,23 @@ function toggleRec() {
 }
 const recPill = () => pill('#rec', rec ? 'on' : 'off', rec ? 'Recording' : 'Trail off');
 $('#rec').onclick = toggleRec; $('#gps').onclick = () => { if (sim) simOff(); else if (watch != null) gpsOff(); else gpsOn(); };
-function toast(t, b, f) { const e = $('#toast'); e.hidden = false; e.innerHTML = `<span>${esc(t)}</span>${b ? `<button>${b}</button>` : ''}`; if (b) e.querySelector('button').onclick = () => { f(); e.hidden = true; }; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, b ? 8000 : 4000); }
+function toast(t, b, f) { const e = $('#toast'); e.hidden = false; e.innerHTML = `<span>${esc(t)}</span>${b ? `<button>${b}</button>` : ''}`; if (b) e.querySelector('button').onclick = () => { f(); e.hidden = true; }; clearTimeout(toast.t); toast.t = setTimeout(() => e.hidden = true, b ? 6000 : 2600); }
 
 /* ---------- side buttons, scale, legend ---------- */
-function sideState() { $('[data-a=follow]').classList.toggle('on', follow); const s = $('[data-a=orient] span'); s.textContent = S.orient === 'n' ? 'North up' : 'Course up'; $('#north').style.transform = `rotate(${-(map?.getBearing() || 0)}deg)`; }
+function sideState() { $('[data-a=follow]').classList.toggle('on', follow); $('[data-a=orient]').hidden = S.orient === 'n' && Math.abs(map?.getBearing() || 0) < 1; $('#north').style.transform = `rotate(${-(map?.getBearing() || 0)}deg)`; }
 $('#side').onclick = e => {
   const a = e.target.closest('button')?.dataset.a;
   if (a === 'follow') { follow = !follow; if (follow) { if (fix) { if (map.getZoom() < 11) map.jumpTo({ center: fix.p, zoom: 13 }); track(); } else if (!sim) gpsOn(); } sideState(); }
   if (a === 'orient') { S.orient = S.orient === 'n' ? 'c' : 'n'; save(); if (S.orient === 'n') map.easeTo({ bearing: 0 }); else if (fix && follow) track(); else toast('Course up turns the chart while Follow is on.'); sideState(); }
   if (a === 'course') { closePanel(); if (cur) goTo([cur.p], cur.n || 'Dropped pin'); else if (mode?.k === 'course') endMode(); else startMode('course'); }
   if (a === 'mark') { const m = newMark(cur?.p || (fix ? fix.p : map.getCenter().toArray())); closeCur(); toast(`${m.n} saved${fix ? '' : ' at screen centre'}`, 'Edit', () => openPanel('mark', m.id)); }
-  if (a === 'fit') fitColours();
+  if (a === 'view') openPanel('view');
 };
 $('#zin').onclick = () => map.zoomIn(); $('#zout').onclick = () => map.zoomOut();
 async function fitColours() { const b = map.getBounds(), r = await ask('range', { w: b.getWest(), e: b.getEast(), s: b.getSouth(), n: b.getNorth() }); if (!r) return toast('No depth data on screen.'); const p = r[1] - r[0] < 4 ? 1 : 0; S.min = Math.max(0, Math.floor(r[0] - p)); S.max = Math.max(S.min + 2, Math.ceil(r[1] + p)); redraw(1); toast(`Colours now span ${S.min} to ${S.max} m`, 'Reset', () => { S.min = 0; S.max = 60; redraw(1); }); refresh(); }
 function scale() { const y = map.getContainer().clientHeight / 2, m = map.unproject([0, y]).distanceTo(map.unproject([100, y])), u = S.du === 'nm' ? 1852 : 1000; const n = [5, 10, 20, 50, 100, 200, ...[.25, .5, 1, 2, 5, 10, 20, 50, 100, 200, 500].map(k => k * u)].filter(v => v <= m * 1.4).pop() || 5; $('#scale').style.width = n / m * 100 + 'px'; $('#scale').textContent = n < u * .24 ? n + ' m' : +(n / u).toFixed(2) + ' ' + S.du; }
 const GR = { relief: '#96141e,#d63a22 6%,#f38c2a 14%,#fad64a 24%,#96ce5c 36%,#3ab284 48%,#2496be 60%,#2664be 74%,#2c3696 88%,#22185c', chart: '#589ed4,#7ab8e2 12%,#a4d0ee 28%,#cae4f5 50%,#e6f2fa 75%,#fafdff', ocean: '#d6f4f0,#96dee6 10%,#58b4dc 25%,#3080c4 45%,#1c4e96 70%,#0c2054', grey: '#fafafa,#a0a4aa 50%,#3c4048', night: '#803a22,#705630 15%,#2c5c54 35%,#1c3e68 65%,#101c3e' };
-function legend() { const lg = S.log ? Math.max(2, S.max / 12) : 0, sp = S.max - S.min, mid = lg ? S.min + lg * (Math.exp(Math.log1p(sp / lg) / 2) - 1) : S.min + sp / 2; $('#legend').innerHTML = `<i style="background:linear-gradient(90deg,${GR[S.night ? 'night' : S.pal]})"></i><div><span>${S.min}</span><span>${Math.round(mid)}</span><span>${S.max}+ m</span></div>`; }
+function legend() { const e = $('#legend'); e.hidden = S.base === 'plain'; const lg = S.log ? Math.max(2, S.max / 12) : 0, sp = S.max - S.min, mid = lg ? S.min + lg * (Math.exp(Math.log1p(sp / lg) / 2) - 1) : S.min + sp / 2; $('#legend').innerHTML = `<i style="background:linear-gradient(90deg,${GR[S.night ? 'night' : S.pal]})"></i><div><span>${S.min}</span><span>${Math.round(mid)}</span><span>${S.max}+ m</span></div>`; }
 
 /* ---------- pages ---------- */
 function closePage() { page = ''; $('#page').hidden = true; $('#stage').classList.remove('paged'); }
@@ -457,7 +467,7 @@ function openPage(k) {
   closePanel(); page = k; $('#page').hidden = false; $('#stage').classList.add('paged');
     if (k === 'steer') steerPage(); if (k === 'tide') tidePage(); if (k === 'files') filesPage();
 }
-$('#bHome').onclick = () => { panelStack = []; openPanel('menu'); };
+$('#bHome').onclick = e => { e.stopPropagation(); panelStack = []; openPanel('menu'); };
 $('#page').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; if (b.dataset.pg) openPage(b.dataset.pg); if (b.dataset.st) steerAct(b.dataset.st); if (b.dataset.day) { tday = +b.dataset.day; tidePage(); } if (b.dataset.f) fileAct(b.dataset.f); });
 $('#page').addEventListener('change', e => { if (e.target.id === 'tst') { S.station = e.target.value; save(); pickStation(); tidePage(); hud(); } });
 const back = '<div class="bar"><button class="pri" data-pg="chart">Back to chart</button></div>';
@@ -562,8 +572,13 @@ async function fileAct(a) {
   map = new ml.Map({ container: 'map', style: style(), center: S.view.slice(0, 2), zoom: S.view[2], bearing: S.orient === 'n' ? 0 : S.view[3] || 0, minZoom: 4.5, maxZoom: 18.5, maxPitch: 0, pitchWithRotate: false, attributionControl: { compact: true }, maxBounds: [[104, -40], [134, -8]], fadeDuration: 120 });
   map.on('styleimagemissing', e => { if (/^[mak]-/.test(e.id)) addIcon(e.id); });
   map.on('error', e => { if (e.error?.name !== 'AbortError') console.error('map', e.error?.message || e); });
-  map.on('load', () => { fadLive(); addEventListener('online', fadLive); if (innerWidth < 1150) setTimeout(() => $('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'), 6000); drawAll(); legend(); scale(); if (nav) navbar(); });
-  map.on('move', () => { scale(); $('#north').style.transform = `rotate(${-map.getBearing()}deg)`; });
+  map.on('load', () => { fadLive(); addEventListener('online', fadLive); if (innerWidth < 1150) setTimeout(() => $('.maplibregl-ctrl-attrib')?.classList.remove('maplibregl-compact-show'), innerWidth < 701 || innerHeight < 521 ? 0 : 6000); drawAll(); legend(); scale(); if (nav) navbar(); });
+  map.on('move', () => { scale(); sideState(); });
+  map.touchZoomRotate.disableRotation(); /* a pinch only zooms, so the map does not twist */
+  map.on('movestart', e => { if (e.originalEvent) { clearTimeout(moving); $('#stage').classList.add('moving'); } });
+  map.on('moveend', () => { clearTimeout(moving); moving = setTimeout(() => $('#stage').classList.remove('moving'), 350); });
+  for (const t of ['gesturestart', 'gesturechange']) document.addEventListener(t, e => e.preventDefault(), { passive: false }); /* stops iPhone zooming the whole page */
+  addEventListener('resize', () => { scrollTo(0, 0); setTimeout(() => map.resize(), 300); });
   map.on('dragstart', () => { if (follow) { follow = false; sideState(); } });
   map.on('moveend', () => { const c = map.getCenter(); S.view = [c.lng, c.lat, map.getZoom(), map.getBearing()]; save(); if (!S.station) { pickStation(); hud(); } });
   map.on('click', e => {

@@ -31,16 +31,16 @@ if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.reg
     <button id="rec" class="pill off">Trail off</button>
   </header>
   <nav id="side">
-    <button data-a="follow"><span>Follow</span><i><svg><use href="#i-boat"/></svg></i></button>
-    <button data-a="orient"><span>North up</span><i><svg id="north"><use href="#i-north"/></svg></i></button>
-    <button data-a="course"><span>Course</span><i><svg><use href="#i-steer"/></svg></i></button>
-    <button data-a="mark"><span>Mark spot</span><i><svg><use href="#i-pin"/></svg></i></button>
-    <button data-a="fit"><span>Sharpen</span><i><svg><use href="#i-relief"/></svg></i></button>
-    <button id="zin" aria-label="Zoom in"><i>+</i></button>
-    <button id="zout" aria-label="Zoom out"><i>&minus;</i></button>
+    <button data-a="orient" hidden aria-label="Back to north up"><span>North up</span><i><svg id="north"><use href="#i-north"/></svg></i></button>
+    <button data-a="view" aria-label="Map view"><span>Map view</span><i><svg class="ln"><use href="#m-layers"/></svg></i></button>
+    <button data-a="follow" aria-label="Follow my boat"><span>Follow</span><i><svg><use href="#i-boat"/></svg></i></button>
+    <button data-a="course" aria-label="Set a course"><span>Course</span><i><svg><use href="#i-steer"/></svg></i></button>
+    <button data-a="mark" aria-label="Mark this spot"><span>Mark spot</span><i><svg><use href="#i-pin"/></svg></i></button>
+    <button id="zin" class="zm" aria-label="Zoom in"><i>+</i></button>
+    <button id="zout" class="zm" aria-label="Zoom out"><i>&minus;</i></button>
+    <button id="bHome" aria-label="Menu"><span>Menu</span><i><svg class="ln"><use href="#m-menu"/></svg></i></button>
   </nav>
   <div id="legend"></div><div id="scale"></div>
-  <button id="bHome" class="jump">Menu</button>
   <section id="cursor" hidden></section>
   <aside id="panel" hidden><div class="ph"><button id="pback" aria-label="Back">&#8249;</button><h2 id="pt"></h2><button id="pclose" aria-label="Close">&times;</button></div><div id="pb"></div></aside>
   <section id="page" hidden></section>
@@ -60,6 +60,7 @@ if ('serviceWorker' in navigator && isSecureContext) navigator.serviceWorker.reg
 <symbol id="i-files" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5zm6 7v6H8l4 4 4-4h-3V9z" fill-rule="evenodd"/></symbol>
 <symbol id="i-route" viewBox="0 0 24 24"><path d="M5 22a3 3 0 1 1 1-5.800L16.500 7.900A3 3 0 1 1 18 9.300L7.500 17.500A3 3 0 0 1 5 22z"/></symbol>
 <symbol id="i-cog" viewBox="0 0 24 24"><path d="M10 2h4l.6 3 2 1 2.800-1.200 2 3.400L19 10.200v3.600l2.400 2-2 3.400-2.800-1.200-2 1-.6 3h-4l-.6-3-2-1-2.800 1.200-2-3.400L5 13.800v-3.600l-2.400-2 2-3.400L7.400 6l2-1zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" fill-rule="evenodd"/></symbol>
+<symbol id="m-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
 <symbol id="m-tide" viewBox="0 0 24 24"><path d="M2 9c2.500-3 4.500-3 7 0s4.500 3 7 0 4-3 6-1.500M2 16c2.500-3 4.500-3 7 0s4.500 3 7 0 4-3 6-1.500"/></symbol>
 <symbol id="m-steer" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 .01 0M15.500 8.500l-2 5-5 2 2-5z"/></symbol>
 <symbol id="m-depth" viewBox="0 0 24 24"><path d="M3 5h18M3 9c4 0 5 9 9 9s4-5 9-5M3 13c2 0 3 7 6 8"/></symbol>

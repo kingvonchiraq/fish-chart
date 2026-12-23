@@ -128,6 +128,8 @@ const PAL = {
   relief: [[0, 150, 20, 30], [.06, 214, 58, 34], [.14, 243, 140, 42], [.24, 250, 214, 74], [.36, 150, 206, 92], [.48, 58, 178, 132], [.6, 36, 150, 190], [.74, 38, 100, 190], [.88, 44, 54, 150], [1, 34, 24, 92]],
   chart: [[0, 88, 158, 212], [.12, 122, 184, 226], [.28, 164, 208, 238], [.5, 202, 228, 245], [.75, 230, 242, 250], [1, 250, 253, 255]],
   ocean: [[0, 214, 244, 240], [.1, 150, 222, 230], [.25, 88, 180, 220], [.45, 48, 128, 196], [.7, 28, 78, 150], [1, 12, 32, 84]],
+  plain: [[0, 238, 244, 247], [1, 238, 244, 247]],
+  plainN: [[0, 18, 30, 38], [1, 18, 30, 38]],
   grey: [[0, 250, 250, 250], [.5, 160, 164, 170], [1, 60, 64, 72]],
   night: [[0, 128, 58, 34], [.15, 112, 86, 48], [.35, 44, 92, 84], [.65, 28, 62, 104], [1, 16, 28, 62]]
 };
@@ -151,7 +153,7 @@ async function image({ z, x, y, o }) {
   const px = 40075016.7 * Math.cos(lat) / 2 ** z / S;
   /* steeper light when zoomed out, so structure stays visible at every scale */
   const ex = o.shade * 2.6 * Math.pow(Math.max(px, 1.2), .42) / Math.pow(4, .42);
-  const lo = o.min, span = Math.max(.5, o.max - o.min), night = o.pal === 'night';
+  const lo = o.min, span = Math.max(.5, o.max - o.min), night = o.pal === 'night' || o.pal === 'plainN', plain = o.pal.startsWith('plain');
   const lg = o.log ? Math.log1p(span / o.log) : 0;
   for (let j = 0, k = 0; j < S; j++) for (let i = 0; i < S; i++, k += 4) {
     const q = (j + 2) * P + i + 2, e = g[q];
@@ -164,6 +166,7 @@ async function image({ z, x, y, o }) {
       if (lg) t = Math.log1p(t * span / o.log) / lg;
       const m = (t > 1 ? 1023 : (t * 1023) | 0) * 3; r = L[m]; G = L[m + 1]; b = L[m + 2];
     }
+    if (plain && d < 0) { r = night ? 40 : 205; G = night ? 52 : 219; b = night ? 40 : 196; }
     if (o.shade > 0) {
       const w = g[q - 1], E = g[q + 1], u = g[q - P], s = g[q + P];
       const w2 = g[q - 2], E2 = g[q + 2], u2 = g[q - 2 * P], s2 = g[q + 2 * P];
