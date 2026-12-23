@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#06141c">
+<title>WA Fish Chart</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Fish Chart">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="stylesheet" href="vendor/maplibre-gl.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<main id="stage">
+  <div id="map"></div>
+  <div class="scrim"></div>
+  <section id="head" aria-label="Instruments"><div id="data"></div><div id="navbar" hidden></div></section>
+  <header id="top">
+    <div id="clock">--:--</div><div id="date"></div>
+    <button id="gps" class="pill off">GPS off</button>
+    <button id="rec" class="pill off">Trail off</button>
+  </header>
+  <nav id="side">
+    <button data-a="follow"><span>Follow</span><i><svg><use href="#i-boat"/></svg></i></button>
+    <button data-a="orient"><span>North up</span><i><svg id="north"><use href="#i-north"/></svg></i></button>
+    <button data-a="course"><span>Course</span><i><svg><use href="#i-steer"/></svg></i></button>
+    <button data-a="mark"><span>Mark spot</span><i><svg><use href="#i-pin"/></svg></i></button>
+    <button data-a="fit"><span>Sharpen</span><i><svg><use href="#i-relief"/></svg></i></button>
+    <button id="zin" aria-label="Zoom in"><i>+</i></button>
+    <button id="zout" aria-label="Zoom out"><i>&minus;</i></button>
+  </nav>
+  <div id="legend"></div><div id="scale"></div>
+  <button id="bHome" class="jump">Menu</button>
+  <section id="cursor" hidden></section>
+  <aside id="panel" hidden><div class="ph"><button id="pback" aria-label="Back">&#8249;</button><h2 id="pt"></h2><button id="pclose" aria-label="Close">&times;</button></div><div id="pb"></div></aside>
+  <section id="page" hidden></section>
+  <div id="alarm" hidden role="alert"></div>
+  <div id="toast" hidden role="status"></div>
+</main>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+<symbol id="i-grid" viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></symbol>
+<symbol id="i-boat" viewBox="0 0 24 24"><path d="M12 2c4 4 6 9 6 14l-1 6H7l-1-6C6 11 8 6 12 2z"/></symbol>
+<symbol id="i-north" viewBox="0 0 24 24"><path d="M12 2l6 19-6-4z" opacity=".45"/><path d="M12 2L6 21l6-4z"/></symbol>
+<symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm1 10h-2v-2H9V8h2V6h2v2h2v2h-2z"/></symbol>
+<symbol id="i-relief" viewBox="0 0 24 24"><path d="M2 19l6-10 4 5 3-7 7 12zM2 21h20v1.500H2z"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 5h18v3H3zM3 10.500h18v3H3zM3 16h18v3H3z"/></symbol>
+<symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 5v12l6 2V7z" fill-rule="evenodd"/></symbol>
+<symbol id="i-steer" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 3l4 13-4-3-4 3z" fill-rule="evenodd"/></symbol>
+<symbol id="i-tide" viewBox="0 0 24 24"><path d="M2 9c3-4 5-4 8 0s5 4 8 0c1.500-2 2.500-2.500 4-2.500V10c-1 0-2 .5-3 2-3 4-7 4-10 0-2-2.700-3.500-2.700-5.500 0L2 14zM2 17c3-4 5-4 8 0s5 4 8 0c1.500-2 2.500-2.500 4-2.500V18c-1 0-2 .5-3 2-3 3-7 3-10 0-2-2.700-3.500-2.700-5.500 0L2 22z"/></symbol>
+<symbol id="i-files" viewBox="0 0 24 24"><path d="M5 2h9l5 5v15H5zm6 7v6H8l4 4 4-4h-3V9z" fill-rule="evenodd"/></symbol>
+<symbol id="i-route" viewBox="0 0 24 24"><path d="M5 22a3 3 0 1 1 1-5.800L16.500 7.900A3 3 0 1 1 18 9.300L7.500 17.500A3 3 0 0 1 5 22z"/></symbol>
+<symbol id="i-cog" viewBox="0 0 24 24"><path d="M10 2h4l.6 3 2 1 2.800-1.200 2 3.400L19 10.200v3.600l2.400 2-2 3.400-2.800-1.200-2 1-.6 3h-4l-.6-3-2-1-2.800 1.200-2-3.400L5 13.800v-3.600l-2.400-2 2-3.400L7.400 6l2-1zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z" fill-rule="evenodd"/></symbol>
+<symbol id="m-tide" viewBox="0 0 24 24"><path d="M2 9c2.500-3 4.500-3 7 0s4.500 3 7 0 4-3 6-1.500M2 16c2.500-3 4.500-3 7 0s4.500 3 7 0 4-3 6-1.500"/></symbol>
+<symbol id="m-steer" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 .01 0M15.500 8.500l-2 5-5 2 2-5z"/></symbol>
+<symbol id="m-depth" viewBox="0 0 24 24"><path d="M3 5h18M3 9c4 0 5 9 9 9s4-5 9-5M3 13c2 0 3 7 6 8"/></symbol>
+<symbol id="m-cont" viewBox="0 0 24 24"><path d="M12 3c5 0 9 3.500 9 8.500S17 21 12 21s-9-4-9-9 4-9 9-9zM12 7c3 0 5 2 5 4.500S15 17 12 17s-5-2.500-5-5 2-5 5-5zM12 11a1 1 0 1 0 .01 0"/></symbol>
+<symbol id="m-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5"/></symbol>
+<symbol id="m-marks" viewBox="0 0 24 24"><path d="M12 21s7-6.500 7-12a7 7 0 0 0-14 0c0 5.500 7 12 7 12zM12 6.500a2.500 2.500 0 1 0 .01 0"/></symbol>
+<symbol id="m-routes" viewBox="0 0 24 24"><path d="M5 16.500a2.500 2.500 0 1 0 .01 0M19 2.500a2.500 2.500 0 1 0 .01 0M7.500 19H15a3.500 3.500 0 0 0 0-7H9a3.500 3.500 0 0 1 0-7h7.500"/></symbol>
+<symbol id="m-trails" viewBox="0 0 24 24"><path d="M4 20c0-4 5-3 5-7S5 9 6 6s6-3 8-1M17 7l.01 0M19 10.500l.01 0M19.500 14.500l.01 0M18 18l.01 0M14.500 20l.01 0"/></symbol>
+<symbol id="m-pos" viewBox="0 0 24 24"><path d="M12 5a7 7 0 1 0 .01 0M12 2v6M12 16v6M2 12h6M16 12h6"/></symbol>
+<symbol id="m-ruler" viewBox="0 0 24 24"><path d="M3 16L16 3l5 5L8 21zM7 12l2 2M10 9l3 3M13 6l2 2"/></symbol>
+<symbol id="m-draw" viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19zM13.500 7.500l3 3M13 20h7"/></symbol>
+<symbol id="m-anchor" viewBox="0 0 24 24"><path d="M12 3a2 2 0 1 0 .01 0M12 7v14M8 10.500h8M4 13c0 5 4 8 8 8s8-3 8-8M4 13l-1.500 2.500M4 13l2.500 1.500M20 13l1.500 2.500M20 13l-2.500 1.500"/></symbol>
+<symbol id="m-alarm" viewBox="0 0 24 24"><path d="M6 17V11a6 6 0 0 1 12 0v6l1.500 1.500h-15zM10 21h4M12 3v2"/></symbol>
+<symbol id="m-set" viewBox="0 0 24 24"><path d="M3 7h9M17 7h4M14.500 4.500a2.500 2.500 0 1 0 .01 0M3 17h4M12 17h9M9.500 14.500a2.500 2.500 0 1 0 .01 0"/></symbol>
+</defs></svg>
+<script src="vendor/pmtiles.js"></script>
+<script src="js/parts.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
